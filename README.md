@@ -1,5 +1,7 @@
 # ubloxide
 
+![ubloxide: a cat with Ferris the Rust crab on its head, who holds a GNSS antenna up to three satellites](docs/design/banner.png)
+
 A GNSS viewer and UBX recorder for u-blox ZED-F9P and ZED-F9K receivers. It
 shows live signal, PVT, and jamming and spoofing state, with one tab per
 receiver. It is written in Rust with
@@ -16,8 +18,14 @@ One word, two jokes:
 - **u-blox IDE.** u-center is the place where you talk to a u-blox receiver.
   ubloxide wants to be that place too, but light, fast, and on every OS.
 
-Say it like "oxide": *you-blocks-ide*. And yes, blocking things is on topic.
+Say it */juːˈblɒksaɪd/*, *you-BLOCK-side*. And yes, blocking things is on topic.
 The app is here to see who tries to block (jam) or fake (spoof) your signal.
+
+The mascot is our cat. Ferris, the Rust crab, sits on its head and holds a
+GNSS antenna up to the satellites. The cat does the sitting, the crab does
+the Rust, and the antenna does the listening. The artwork is in
+[`docs/design`](docs/design): the README banner, the 1024 px app icon, and
+the mascot on a transparent background.
 
 ## Why we build it
 
