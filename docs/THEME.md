@@ -14,20 +14,25 @@ it changes at once when the user changes the theme.
 The window is laid out as in Zed:
 
 - **Title bar** (`app/workspace.rs`): the app icon and name, the receiver
-  picker, Open file, Record, and the gear menu. The picker names the receiver
-  on screen with a Live or Replay chip. It lists the receivers with
-  `overview::badges`, the ways to add one, and the actions for the receiver
-  on screen. While a receiver records, a red strip shows its file, the time,
+  picker, Open file, Record, and the gear menu. The receiver on screen is the
+  one of the selected tab. The picker names it with its color and a Live or
+  Replay chip, lists the receivers with `overview::badges`, and has the ways
+  to add one. While a receiver records, a red strip shows its file, the time,
   and the size. Record is off when no receiver is live.
-- **Sidebar** (`app/sidebar.rs`): everything the receiver on screen can show,
-  in the groups Views, Charts, Messages, and Tools. The messages group has one
-  row for each message type that arrived, with its rate. A click opens the
-  item in a tab.
-- **Tabs and main view** (`app/tab.rs`): one tab for each open item, the panel
-  of the selected tab, and the replay bar of a file.
-- **Status bar** (`app/status_bar.rs`): the link when it is not open, the
-  fix, the satellites used, hAcc, and UTC of the receiver on screen, and the
-  receivers off screen that have a problem.
+- **Sidebar** (`app/sidebar.rs`): one section for each open receiver, as a
+  project in a multi-root workspace. The header has the receiver's color, its
+  name, a Live or Replay chip, a red dot while it records, and a menu with
+  Identify, Turn on all messages or Restore messages, and Close. An open
+  section lists everything the receiver can show, in the groups Views,
+  Charts, Messages, and Tools. The messages group has one row for each message
+  type that arrived, with its rate. A click opens the item in a tab. Only the
+  newest receiver starts open.
+- **Tabs and main view** (`app/tab.rs`): one tab bar for all receivers. Each
+  tab shows the receiver's color, the panel title, and the receiver name. Below
+  are the panel of the selected tab and the replay bar of its receiver.
+- **Status bar** (`app/status_bar.rs`): the name, the link when it is not
+  open, the fix, the satellites used, hAcc, and UTC of the receiver on screen,
+  and the receivers off screen that have a problem.
 - **Empty state** (`app/empty_state.rs`): a pixel scene of satellites, orbits,
   a receiver, and Earth, drawn in the theme colors behind a note and its
   actions. Use `empty_state::render` when a whole view has nothing to show.

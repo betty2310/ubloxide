@@ -186,7 +186,7 @@ async fn measure(
 
     let receivers = workspace
         .update(cx, |workspace, cx| {
-            let receivers = workspace.receivers(cx);
+            let receivers = workspace.receivers();
             receivers
                 .iter()
                 .map(|receiver| receiver_report(receiver.read(cx)))

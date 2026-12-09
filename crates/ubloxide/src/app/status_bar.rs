@@ -10,7 +10,7 @@ use gpui_kit::*;
 
 use super::overview::{self, Summary};
 use super::receiver::Receiver;
-use super::tab::ReceiverTab;
+use super::tab::{OpenReceiver, color_mark};
 use super::workspace::Workspace;
 use crate::widgets::layout::chip;
 
@@ -21,7 +21,7 @@ fn needs_attention(summary: &Summary) -> bool {
 }
 
 pub fn render(
-    active: Option<&Entity<ReceiverTab>>,
+    active: Option<&OpenReceiver>,
     others: &[Entity<Receiver>],
     sidebar_open: bool,
     cx: &mut Context<Workspace>,
@@ -47,7 +47,7 @@ pub fn render(
 
     let left = match active {
         None => vec![div().child("No receiver").into_any_element()],
-        Some(tab) => receiver_state(tab, cx),
+        Some(open) => receiver_state(open, cx),
     };
     let alerts: Vec<AnyElement> = others
         .iter()
@@ -79,7 +79,7 @@ pub fn render(
         .child(div().flex_1())
         .children(alerts)
         .children(active.and_then(|tab| {
-            let pvt = tab.read(cx).receiver().read(cx).state().pvt.pvt.as_ref()?;
+            let pvt = tab.receiver().read(cx).state().pvt.pvt.as_ref()?;
             let (_, _, _, hour, minute, second) = pvt.utc;
             Some(
                 div()
@@ -91,15 +91,22 @@ pub fn render(
         }))
 }
 
-/// The link, the fix, the satellites used, the accuracy, the tasks, and
-/// the message setup of one receiver.
-fn receiver_state(tab: &Entity<ReceiverTab>, cx: &App) -> Vec<AnyElement> {
+/// The name, the link, the fix, the satellites used, the accuracy, the
+/// tasks, and the message setup of one receiver.
+fn receiver_state(tab: &OpenReceiver, cx: &App) -> Vec<AnyElement> {
     let theme = cx.theme();
-    let tab = tab.read(cx);
     let receiver = tab.receiver().read(cx);
     let link = receiver.link();
     let summary = overview::summarize(receiver.snapshot());
-    let mut parts = Vec::new();
+    // With several receivers open, this names the one that the bar is
+    // about.
+    let mut parts = vec![
+        h_flex()
+            .gap_1p5()
+            .child(color_mark(tab.color(cx)))
+            .child(receiver.label())
+            .into_any_element(),
+    ];
 
     // The title bar shows Live or Replay, so an open link needs no words
     // here.

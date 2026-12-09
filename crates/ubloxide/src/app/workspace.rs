@@ -1,7 +1,7 @@
 //! The root view, laid out as in Zed: the title bar with the receiver
-//! picker and the actions for all receivers, the sidebar of everything the
-//! receiver on screen can show, its tabs and the panel of the selected tab,
-//! and the status bar.
+//! picker and the actions for all receivers, the sidebar with a section for
+//! each receiver, the tabs of all receivers and the panel of the selected
+//! tab, and the status bar.
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -19,11 +19,11 @@ use gpui_kit::component::{
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
-use super::message_setup::ReceiverSetup;
+use super::message_setup::{AllMessagesOn, IdentifyReceiver, ReceiverSetup, RestoreMessages};
 use super::overview::{self, Summary};
 use super::receiver::Receiver;
 use super::recording::{self, ToggleRecording};
-use super::tab::ReceiverTab;
+use super::tab::{self, OpenReceiver, OpenTab};
 use super::{empty_state, sidebar, status_bar};
 use crate::cli::Options;
 use crate::harness::Bench;
@@ -38,8 +38,15 @@ const DEFAULT_BAUD: u32 = 115_200;
 const APP_ICON: &[u8] = include_bytes!("../../assets/app-icon-64.png");
 
 pub struct Workspace {
-    tabs: Vec<Entity<ReceiverTab>>,
+    open: Vec<OpenReceiver>,
+    /// The receiver on screen: the one of the selected tab, or the newest
+    /// one that the user picked.
     active: usize,
+    /// The tabs of all receivers, in the order of the tab bar.
+    tabs: Vec<OpenTab>,
+    active_tab: Option<usize>,
+    /// The color of the next receiver that opens.
+    next_color: usize,
     first_panel: PanelId,
     record_root: PathBuf,
     sidebar_open: bool,
@@ -51,9 +58,6 @@ pub struct Workspace {
     recording_since: Option<Instant>,
     bench: Option<Bench>,
     icon: Arc<Image>,
-    /// Redraw the title bar, the sidebar, and the status bar when a
-    /// receiver has news or a tab opens a panel. One pair for each tab.
-    _redraw: Vec<[Subscription; 2]>,
     _appearance: Subscription,
 }
 
@@ -65,8 +69,11 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) -> Self {
         let mut this = Self {
-            tabs: Vec::new(),
+            open: Vec::new(),
             active: 0,
+            tabs: Vec::new(),
+            active_tab: None,
+            next_color: 0,
             first_panel: options.panel.clone().unwrap_or(PanelId::Pvt),
             record_root: options
                 .record_dir
@@ -77,7 +84,6 @@ impl Workspace {
             recording_since: None,
             bench: None,
             icon: Arc::new(Image::from_bytes(ImageFormat::Png, APP_ICON.to_vec())),
-            _redraw: Vec::new(),
             // Follow the light or dark mode of the system when the settings
             // say so.
             _appearance: cx
@@ -88,7 +94,7 @@ impl Workspace {
             let record_to = session
                 .as_ref()
                 .filter(|_| source.is_live())
-                .map(|session| session.file_for(this.tabs.len() + 1, &source.label()));
+                .map(|session| session.file_for(this.open.len() + 1, &source.label()));
             this.add(
                 ReceiverConfig {
                     record_to,
@@ -107,28 +113,93 @@ impl Workspace {
         Session::new(&self.record_root, source::now())
     }
 
+    /// Opens the receiver in a new sidebar section, with its first panel in
+    /// a tab.
     fn add(&mut self, config: ReceiverConfig, cx: &mut Context<Self>) {
         let receiver = cx.new(|cx| Receiver::new(config, cx));
-        let first_panel = self.first_panel.clone();
-        let tab = cx.new(|cx| ReceiverTab::new(receiver.clone(), first_panel, cx));
-        self._redraw.push([
-            cx.observe(&receiver, |_, _, cx| cx.notify()),
-            cx.observe(&tab, |_, _, cx| cx.notify()),
-        ]);
-        self.tabs.push(tab);
-        self.active = self.tabs.len() - 1;
-        cx.notify();
+        // Only the newest receiver shows its items, so that the headers of
+        // the others stay in sight.
+        for open in &mut self.open {
+            open.expanded = false;
+        }
+        self.open
+            .push(OpenReceiver::new(receiver.clone(), self.next_color, cx));
+        self.next_color += 1;
+        self.open_tab(receiver, self.first_panel.clone(), cx);
     }
 
-    pub fn receivers(&self, cx: &App) -> Vec<Entity<Receiver>> {
-        self.tabs
+    pub fn receivers(&self) -> Vec<Entity<Receiver>> {
+        self.open
             .iter()
-            .map(|tab| tab.read(cx).receiver().clone())
+            .map(|open| open.receiver().clone())
             .collect()
     }
 
-    fn active_receiver(&self, cx: &App) -> Option<Entity<Receiver>> {
-        Some(self.tabs.get(self.active)?.read(cx).receiver().clone())
+    fn position(&self, receiver: &Entity<Receiver>) -> Option<usize> {
+        self.open
+            .iter()
+            .position(|open| open.receiver() == receiver)
+    }
+
+    /// The selected tab, if any.
+    pub fn active_tab(&self) -> Option<&OpenTab> {
+        self.tabs.get(self.active_tab?)
+    }
+
+    /// Shows the panel of the receiver, in a new tab when it has none.
+    pub fn open_tab(&mut self, receiver: Entity<Receiver>, panel: PanelId, cx: &mut Context<Self>) {
+        let tab = OpenTab { receiver, panel };
+        let ix = match self.tabs.iter().position(|open| *open == tab) {
+            Some(ix) => ix,
+            None => {
+                self.tabs.push(tab);
+                self.tabs.len() - 1
+            }
+        };
+        self.select_tab(ix, cx);
+    }
+
+    pub fn select_tab(&mut self, ix: usize, cx: &mut Context<Self>) {
+        let Some(tab) = self.tabs.get(ix) else {
+            return;
+        };
+        if let Some(receiver) = self.position(&tab.receiver) {
+            self.active = receiver;
+        }
+        self.active_tab = Some(ix);
+        cx.notify();
+    }
+
+    pub fn close_tab(&mut self, ix: usize, cx: &mut Context<Self>) {
+        let tab = self.tabs.remove(ix);
+        if let Some(receiver) = self.position(&tab.receiver) {
+            self.open[receiver].forget(&tab.panel);
+        }
+        self.active_tab = match self.active_tab {
+            _ if self.tabs.is_empty() => None,
+            Some(active) if active > ix => Some(active - 1),
+            Some(active) => Some(active.min(self.tabs.len() - 1)),
+            None => None,
+        };
+        match self.active_tab {
+            Some(active) => self.select_tab(active, cx),
+            None => cx.notify(),
+        }
+    }
+
+    /// Runs a setup action for the receiver on screen.
+    fn with_active_setup(&self, run: fn(&ReceiverSetup, &App), cx: &App) {
+        if let Some(open) = self.open.get(self.active) {
+            run(open.setup().read(cx), cx);
+        }
+    }
+
+    /// Shows or hides the items of a receiver in the sidebar.
+    pub fn toggle_expanded(&mut self, ix: usize, cx: &mut Context<Self>) {
+        if let Some(open) = self.open.get_mut(ix) {
+            open.expanded = !open.expanded;
+            cx.notify();
+        }
     }
 
     pub fn toggle_sidebar(&mut self, cx: &mut Context<Self>) {
@@ -136,10 +207,15 @@ impl Workspace {
         cx.notify();
     }
 
+    /// Shows the receiver: its newest tab, or its first panel in a new tab.
     fn select(&mut self, ix: usize, cx: &mut Context<Self>) {
-        if ix < self.tabs.len() {
-            self.active = ix;
-            cx.notify();
+        let Some(open) = self.open.get(ix) else {
+            return;
+        };
+        let receiver = open.receiver().clone();
+        match self.tabs.iter().rposition(|tab| tab.receiver == receiver) {
+            Some(tab) => self.select_tab(tab, cx),
+            None => self.open_tab(receiver, self.first_panel.clone(), cx),
         }
     }
 
@@ -171,7 +247,7 @@ impl Workspace {
     /// Opens every u-blox USB receiver that is not open yet.
     fn connect_receivers(&mut self, cx: &mut Context<Self>) {
         let open: Vec<SourceSpec> = self
-            .receivers(cx)
+            .receivers()
             .iter()
             .map(|receiver| receiver.read(cx).source().clone())
             .collect();
@@ -205,7 +281,7 @@ impl Workspace {
     /// all messages and reads its configuration, so that the recorder can
     /// put the configuration at the start of the file.
     fn toggle_recording(&mut self, cx: &mut Context<Self>) {
-        let receivers = self.receivers(cx);
+        let receivers = self.receivers();
         if recording::is_recording(&receivers, cx) {
             recording::stop(&receivers, cx);
             self.notice = None;
@@ -213,15 +289,14 @@ impl Workspace {
         }
         let session = self.new_session();
         let live: Vec<(Entity<ReceiverSetup>, PathBuf)> = self
-            .tabs
+            .open
             .iter()
             .enumerate()
-            .filter_map(|(ix, tab)| {
-                let tab = tab.read(cx);
-                let receiver = tab.receiver().read(cx);
+            .filter_map(|(ix, open)| {
+                let receiver = open.receiver().read(cx);
                 receiver.source().is_live().then(|| {
                     let path = session.file_for(ix + 1, &receiver.label());
-                    (tab.setup().clone(), path)
+                    (open.setup().clone(), path)
                 })
             })
             .collect();
@@ -237,25 +312,30 @@ impl Workspace {
         cx.notify();
     }
 
-    fn close_active(&mut self, cx: &mut Context<Self>) {
-        if self.active < self.tabs.len() {
-            // Dropping the tab stops the thread of its receiver.
-            self.tabs.remove(self.active);
-            drop(self._redraw.remove(self.active));
-            self.active = self.active.min(self.tabs.len().saturating_sub(1));
-            cx.notify();
+    /// Closes the receiver and its tabs. Dropping the last handle of the
+    /// receiver stops its thread.
+    pub fn close_receiver(&mut self, ix: usize, cx: &mut Context<Self>) {
+        if ix >= self.open.len() {
+            return;
         }
-    }
-
-    fn active_setup(&self, cx: &App) -> Option<Entity<ReceiverSetup>> {
-        Some(self.tabs.get(self.active)?.read(cx).setup().clone())
+        let receiver = self.open.remove(ix).receiver().clone();
+        let selected = self.active_tab().cloned();
+        self.tabs.retain(|tab| tab.receiver != receiver);
+        self.active_tab = selected
+            .and_then(|selected| self.tabs.iter().position(|tab| *tab == selected))
+            .or(self.tabs.len().checked_sub(1));
+        self.active = self.active.min(self.open.len().saturating_sub(1));
+        match self.active_tab {
+            Some(active) => self.select_tab(active, cx),
+            None => cx.notify(),
+        }
     }
 
     /// The button that names the receiver on screen and opens the list of
     /// receivers and the ways to add one.
     fn receiver_picker(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let receivers: Vec<(SharedString, Summary, bool)> = self
-            .receivers(cx)
+            .receivers()
             .iter()
             .map(|receiver| {
                 let receiver = receiver.read(cx);
@@ -264,12 +344,7 @@ impl Workspace {
             })
             .collect();
         let active = self.active;
-        let active_is_live = self
-            .active_receiver(cx)
-            .is_some_and(|receiver| receiver.read(cx).source().is_live());
-        let has_saved = self
-            .active_setup(cx)
-            .is_some_and(|setup| setup.read(cx).has_saved());
+        let color = self.open.get(active).map(|open| open.color(cx));
         let theme = cx.theme();
         let muted = theme.muted_foreground;
 
@@ -282,6 +357,7 @@ impl Workspace {
                     ..summary.clone()
                 };
                 button
+                    .children(color.map(tab::color_mark))
                     .child(dot(fix_color(&summary, cx)))
                     .child(label.clone())
                     .child(mode_chip(*live, cx))
@@ -332,35 +408,8 @@ impl Workspace {
                         .on_click(act(Self::connect_receivers)),
                 )
                 .item(PopupMenuItem::new("Open .ubx file…").on_click(act(Self::open_files)));
-            if active_is_live {
-                let workspace = workspace.clone();
-                let run = move |run: fn(&ReceiverSetup, &App)| {
-                    let workspace = workspace.clone();
-                    move |_: &ClickEvent, _: &mut Window, cx: &mut App| {
-                        let setup = workspace
-                            .upgrade()
-                            .and_then(|workspace| workspace.read(cx).active_setup(cx));
-                        if let Some(setup) = setup {
-                            run(setup.read(cx), cx);
-                        }
-                    }
-                };
-                let messages = if has_saved {
-                    PopupMenuItem::new("Restore messages").on_click(run(ReceiverSetup::restore))
-                } else {
-                    PopupMenuItem::new("Turn on all messages")
-                        .on_click(run(ReceiverSetup::all_messages_on))
-                };
-                menu = menu
-                    .separator()
-                    .item(PopupMenuItem::new("Identify").on_click(run(ReceiverSetup::identify)))
-                    .item(messages);
-            }
-            if !receivers.is_empty() {
-                menu = menu.separator().item(
-                    PopupMenuItem::new("Close this receiver").on_click(act(Self::close_active)),
-                );
-            }
+            // The actions of one receiver are in the menu of its sidebar
+            // section.
             menu
         })
     }
@@ -409,7 +458,7 @@ fn change_settings(edit: impl FnOnce(&mut Settings), window: &mut Window, cx: &m
 }
 
 /// Says whether a receiver is a live port or the replay of a file.
-fn mode_chip(live: bool, cx: &App) -> Div {
+pub fn mode_chip(live: bool, cx: &App) -> Div {
     let theme = cx.theme();
     if live {
         chip("Live", theme.success)
@@ -504,7 +553,7 @@ impl Render for Workspace {
         if let Some(bench) = &self.bench {
             bench.on_render(window, cx);
         }
-        let receivers = self.receivers(cx);
+        let receivers = self.receivers();
         let recording = recording::is_recording(&receivers, cx);
         match (recording, self.recording_since) {
             (true, None) => {
@@ -584,13 +633,23 @@ impl Render for Workspace {
                 .child(settings_menu()),
         );
 
-        let active = self.tabs.get(self.active).cloned();
-        let body = match &active {
-            Some(tab) => h_flex()
-                .flex_1()
-                .min_h_0()
-                .when(self.sidebar_open, |row| row.child(sidebar::render(tab, cx)))
-                .child(div().flex_1().min_w_0().h_full().child(tab.clone())),
+        let body = if self.open.is_empty() {
+            None
+        } else {
+            let sidebar = self
+                .sidebar_open
+                .then(|| sidebar::render(&self.open, self.active_tab(), cx));
+            let main = tab::render(&mut self.open, &self.tabs, self.active_tab, cx);
+            Some(
+                h_flex()
+                    .flex_1()
+                    .min_h_0()
+                    .children(sidebar)
+                    .child(div().flex_1().min_w_0().h_full().child(main)),
+            )
+        };
+        let body = match body {
+            Some(body) => body,
             None => {
                 let actions = h_flex()
                     .gap_2()
@@ -615,17 +674,26 @@ impl Render for Workspace {
             }
         };
         let others: Vec<_> = self
-            .receivers(cx)
+            .receivers()
             .into_iter()
             .enumerate()
             .filter(|(ix, _)| *ix != self.active)
             .map(|(_, receiver)| receiver)
             .collect();
-        let status = status_bar::render(active.as_ref(), &others, self.sidebar_open, cx);
+        let status = status_bar::render(self.open.get(self.active), &others, self.sidebar_open, cx);
 
         v_flex()
             .size_full()
             .on_action(cx.listener(|this, _: &ToggleRecording, _, cx| this.toggle_recording(cx)))
+            .on_action(cx.listener(|this, _: &IdentifyReceiver, _, cx| {
+                this.with_active_setup(ReceiverSetup::identify, cx)
+            }))
+            .on_action(cx.listener(|this, _: &AllMessagesOn, _, cx| {
+                this.with_active_setup(ReceiverSetup::all_messages_on, cx)
+            }))
+            .on_action(cx.listener(|this, _: &RestoreMessages, _, cx| {
+                this.with_active_setup(ReceiverSetup::restore, cx)
+            }))
             .bg(background)
             .text_color(foreground)
             .font_family(font)

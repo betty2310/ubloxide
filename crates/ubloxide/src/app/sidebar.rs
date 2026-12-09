@@ -1,50 +1,35 @@
-//! The list at the left of the window: every view, chart, and message type
-//! of the receiver on screen. A click opens the item in a tab.
+//! The list at the left of the window: a section for each open receiver,
+//! as a project in a multi-root workspace. A section lists every view,
+//! chart, and message type of its receiver, and a click opens the item in a
+//! tab. The menu of a section has the actions of that receiver.
 
 use gnss_core::state::ReceiverState;
-use gpui_kit::component::{ActiveTheme as _, Icon, IconName, h_flex, v_flex};
+use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::menu::{DropdownMenu as _, PopupMenu, PopupMenuItem};
+use gpui_kit::component::{ActiveTheme as _, Icon, IconName, Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
-use super::tab::ReceiverTab;
-use super::workspace::Workspace;
+use super::message_setup::ReceiverSetup;
+use super::receiver::Receiver;
+use super::tab::{OpenReceiver, OpenTab, color_mark};
+use super::workspace::{Workspace, mode_chip};
 use crate::panels::{Group, PanelId};
 
 pub const WIDTH: Pixels = px(232.);
 
-pub fn render(tab: &Entity<ReceiverTab>, cx: &mut Context<Workspace>) -> impl IntoElement {
+pub fn render(
+    open: &[OpenReceiver],
+    active_tab: Option<&OpenTab>,
+    cx: &mut Context<Workspace>,
+) -> impl IntoElement + use<> {
     let theme = cx.theme();
-    let (bg, border, muted) = (theme.sidebar, theme.sidebar_border, theme.muted_foreground);
-    let active = tab.read(cx).active_panel().cloned();
-    let state = tab.read(cx).receiver().read(cx).state().clone();
-
-    let group = |title: &'static str, icon: IconName| {
-        h_flex()
-            .gap_2()
-            .px_3()
-            .pt_3()
-            .pb_1()
-            .text_xs()
-            .text_color(muted)
-            .child(Icon::new(icon).size_3p5())
-            .child(title)
-    };
-    let fixed = |group_of: Group, cx: &App| {
-        PanelId::ALL
-            .into_iter()
-            .filter(|id| id.group() == group_of)
-            .map(|id| item(tab, id, None, active.as_ref(), cx))
-            .collect::<Vec<_>>()
-    };
-    let views = fixed(Group::Views, cx);
-    let charts = fixed(Group::Charts, cx);
-    let tools = fixed(Group::Tools, cx);
-    let messages: Vec<_> = message_rows(&state)
-        .into_iter()
-        .map(|(name, rate)| item(tab, PanelId::Message(name), Some(rate), active.as_ref(), cx))
+    let (bg, border) = (theme.sidebar, theme.sidebar_border);
+    let sections: Vec<AnyElement> = open
+        .iter()
+        .enumerate()
+        .map(|(ix, open)| section(ix, open, active_tab, cx))
         .collect();
-    let no_messages = messages.is_empty();
-
     v_flex()
         .w(WIDTH)
         .flex_shrink_0()
@@ -58,31 +43,183 @@ pub fn render(tab: &Entity<ReceiverTab>, cx: &mut Context<Workspace>) -> impl In
                 .flex_1()
                 .overflow_y_scroll()
                 .pb_3()
-                .child(group("Views", IconName::LayoutDashboard))
-                .children(views)
-                .child(group("Charts", IconName::ChartPie))
-                .children(charts)
-                .child(group("Messages", IconName::Inbox))
-                .when(no_messages, |list| {
-                    list.child(
-                        div()
-                            .px_3()
-                            .pl_8()
-                            .text_sm()
-                            .text_color(muted)
-                            .child("None yet"),
-                    )
-                })
-                .children(messages)
-                .child(group("Tools", IconName::SquareTerminal))
-                .children(tools),
+                .children(sections),
         )
+}
+
+/// The header of one receiver and, when it is open, its items.
+fn section(
+    ix: usize,
+    open: &OpenReceiver,
+    active_tab: Option<&OpenTab>,
+    cx: &mut Context<Workspace>,
+) -> AnyElement {
+    let receiver = open.receiver().clone();
+    let (label, live, recording, state) = {
+        let receiver = receiver.read(cx);
+        (
+            receiver.label(),
+            receiver.source().is_live(),
+            receiver.link().recording.is_some(),
+            receiver.state().clone(),
+        )
+    };
+    let theme = cx.theme();
+    let (muted, fg, hover, red) = (
+        theme.muted_foreground,
+        theme.sidebar_foreground,
+        theme.list_hover,
+        theme.danger,
+    );
+    let active = active_tab
+        .filter(|tab| tab.receiver == receiver)
+        .map(|tab| tab.panel.clone());
+
+    let header = h_flex()
+        .h(px(30.))
+        .pr_1()
+        .gap_1()
+        .border_t_1()
+        .border_color(theme.sidebar_border)
+        .when(ix == 0, |row| row.border_t_0())
+        .child(
+            h_flex()
+                .id(("sidebar-receiver", ix))
+                .flex_1()
+                .min_w_0()
+                .h_full()
+                .pl_2()
+                .gap_1p5()
+                .text_sm()
+                .text_color(fg)
+                .cursor_pointer()
+                .hover(move |style| style.bg(hover))
+                .child(
+                    Icon::new(if open.expanded {
+                        IconName::ChevronDown
+                    } else {
+                        IconName::ChevronRight
+                    })
+                    .size_3()
+                    .text_color(muted),
+                )
+                .child(color_mark(open.color(cx)))
+                .child(div().min_w_0().truncate().child(label))
+                .child(mode_chip(live, cx))
+                .when(recording, |row| {
+                    row.child(div().size(px(7.)).flex_shrink_0().rounded_full().bg(red))
+                })
+                .on_click(cx.listener(move |this, _, _, cx| this.toggle_expanded(ix, cx))),
+        )
+        .child(receiver_menu(ix, live, open.setup().clone(), cx));
+
+    if !open.expanded {
+        return header.into_any_element();
+    }
+
+    let group = |title: &'static str, icon: IconName| {
+        h_flex()
+            .gap_2()
+            .px_3()
+            .pl_6()
+            .pt_2()
+            .pb_1()
+            .text_xs()
+            .text_color(muted)
+            .child(Icon::new(icon).size_3p5())
+            .child(title)
+    };
+    let workspace = cx.entity().downgrade();
+    let fixed = |group_of: Group, cx: &App| {
+        PanelId::ALL
+            .into_iter()
+            .filter(|id| id.group() == group_of)
+            .map(|id| item(&workspace, &receiver, id, None, active.as_ref(), cx))
+            .collect::<Vec<_>>()
+    };
+    let views = fixed(Group::Views, cx);
+    let charts = fixed(Group::Charts, cx);
+    let tools = fixed(Group::Tools, cx);
+    let messages: Vec<_> = message_rows(&state)
+        .into_iter()
+        .map(|(name, rate)| {
+            let id = PanelId::Message(name);
+            item(&workspace, &receiver, id, Some(rate), active.as_ref(), cx)
+        })
+        .collect();
+    let no_messages = messages.is_empty();
+
+    v_flex()
+        .child(header)
+        .child(group("Views", IconName::LayoutDashboard))
+        .children(views)
+        .child(group("Charts", IconName::ChartPie))
+        .children(charts)
+        .child(group("Messages", IconName::Inbox))
+        .when(no_messages, |list| {
+            list.child(
+                div()
+                    .px_3()
+                    .pl_12()
+                    .text_sm()
+                    .text_color(muted)
+                    .child("None yet"),
+            )
+        })
+        .children(messages)
+        .child(group("Tools", IconName::SquareTerminal))
+        .children(tools)
+        .pb_2()
+        .into_any_element()
+}
+
+/// The actions of one receiver: identify it, turn all messages on or
+/// restore them for a live one, and close it.
+fn receiver_menu(
+    ix: usize,
+    live: bool,
+    setup: Entity<ReceiverSetup>,
+    cx: &mut Context<Workspace>,
+) -> impl IntoElement + use<> {
+    let has_saved = setup.read(cx).has_saved();
+    let workspace = cx.entity().downgrade();
+    Button::new(("receiver-menu", ix))
+        .ghost()
+        .xsmall()
+        .icon(IconName::Ellipsis)
+        .tooltip("Receiver actions")
+        .dropdown_menu_with_anchor(Anchor::TopRight, move |menu: PopupMenu, _, _| {
+            let mut menu = menu.min_w(px(200.));
+            if live {
+                let run = |run: fn(&ReceiverSetup, &App)| {
+                    let setup = setup.clone();
+                    move |_: &ClickEvent, _: &mut Window, cx: &mut App| run(setup.read(cx), cx)
+                };
+                let messages = if has_saved {
+                    PopupMenuItem::new("Restore messages").on_click(run(ReceiverSetup::restore))
+                } else {
+                    PopupMenuItem::new("Turn on all messages")
+                        .on_click(run(ReceiverSetup::all_messages_on))
+                };
+                menu = menu
+                    .item(PopupMenuItem::new("Identify").on_click(run(ReceiverSetup::identify)))
+                    .item(messages)
+                    .separator();
+            }
+            let workspace = workspace.clone();
+            menu.item(
+                PopupMenuItem::new("Close this receiver").on_click(move |_, _, cx| {
+                    let _ = workspace.update(cx, |this, cx| this.close_receiver(ix, cx));
+                }),
+            )
+        })
 }
 
 /// One row. `rate` is set for a message type: its text and whether it
 /// still arrives.
 fn item(
-    tab: &Entity<ReceiverTab>,
+    workspace: &WeakEntity<Workspace>,
+    receiver: &Entity<Receiver>,
     id: PanelId,
     rate: Option<(SharedString, bool)>,
     active: Option<&PanelId>,
@@ -100,13 +237,17 @@ fn item(
     let mono = theme.mono_font_family.clone();
     let muted = theme.muted_foreground;
     let is_message = matches!(id, PanelId::Message(_));
-    let tab = tab.clone();
+    let (workspace, receiver) = (workspace.clone(), receiver.clone());
     let title = id.title();
     h_flex()
-        .id(SharedString::from(format!("sidebar-{}-{title}", id.key())))
+        .id(SharedString::from(format!(
+            "sidebar-{}-{}-{title}",
+            receiver.entity_id(),
+            id.key()
+        )))
         .relative()
         .h(px(26.))
-        .pl_8()
+        .pl_10()
         .pr_3()
         .gap_2()
         .text_sm()
@@ -128,7 +269,10 @@ fn item(
         .when(!selected, |row| row.hover(move |style| style.bg(hover)))
         .child(div().flex_1().truncate().child(title))
         .children(rate.map(|(rate, _)| div().text_xs().text_color(muted).child(rate)))
-        .on_click(move |_, _, cx| tab.update(cx, |tab, cx| tab.open(id.clone(), cx)))
+        .on_click(move |_, _, cx| {
+            let receiver = receiver.clone();
+            let _ = workspace.update(cx, |this, cx| this.open_tab(receiver, id.clone(), cx));
+        })
         .into_any_element()
 }
 
