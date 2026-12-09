@@ -116,7 +116,6 @@ impl MessagesPanel {
 
     /// Shows one message type, by its name in the message store, such as
     /// "NAV-PVT" or "NMEA GNGGA".
-    #[allow(dead_code, reason = "the sidebar's PanelId::Message arm will call it")]
     pub fn single(receiver: Entity<Receiver>, name: SharedString, cx: &mut Context<Self>) -> Self {
         Self {
             selected: Some(name),
