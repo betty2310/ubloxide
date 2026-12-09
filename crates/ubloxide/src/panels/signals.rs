@@ -34,8 +34,14 @@ impl Render for SignalsPanel {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let snapshot = self.receiver.read(cx).snapshot().clone();
         let signals = &snapshot.state.signals.signals;
-        if signals.is_empty() {
+        if !snapshot.state.signals.received {
             return panel_body().child(placeholder("No NAV-SIG message yet.", cx));
+        }
+        if signals.is_empty() {
+            return panel_body().child(placeholder(
+                "The receiver reports no signals: the newest NAV-SIG has 0 entries.",
+                cx,
+            ));
         }
         let theme = cx.theme();
         let (used, tracked, muted) = (theme.success, theme.info, theme.muted_foreground);
