@@ -306,7 +306,11 @@ mod tests {
     /// A receiver on a pseudo terminal. It answers MON-VER and sends NMEA
     /// only while the other side of the terminal is set to `baud`, and noise
     /// at any other rate, as a real UART does.
-    #[cfg(unix)]
+    ///
+    /// Linux only: on macOS, serialport sets each rate with the IOSSIOSPEED
+    /// ioctl, which a USB or UART driver accepts but a pseudo terminal
+    /// refuses with ENOTTY.
+    #[cfg(target_os = "linux")]
     mod uart {
         use std::sync::Arc;
         use std::sync::atomic::{AtomicBool, Ordering};
@@ -395,7 +399,7 @@ mod tests {
         }
     }
 
-    #[cfg(unix)]
+    #[cfg(target_os = "linux")]
     #[test]
     fn finds_the_rate_where_the_receiver_answers() {
         let uart = uart::TestUart::start(Some(230_400));
@@ -413,7 +417,7 @@ mod tests {
         );
     }
 
-    #[cfg(unix)]
+    #[cfg(target_os = "linux")]
     #[test]
     fn says_which_rates_it_tried_when_nothing_answers() {
         let uart = uart::TestUart::start(None);
