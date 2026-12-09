@@ -116,6 +116,18 @@ fn sorted_without_dial_in(mut ports: Vec<PortInfo>) -> Vec<PortInfo> {
     ports
 }
 
+/// The kind of one port, from the list. None when the list does not have
+/// it, such as a typed path or a port that is gone. macOS has each port as
+/// `/dev/cu.*` and `/dev/tty.*`, and the list keeps only the `cu` name.
+pub fn port_kind(name: &str) -> Option<PortKind> {
+    let callout = name.replacen("/dev/tty.", "/dev/cu.", 1);
+    list_ports()
+        .ok()?
+        .into_iter()
+        .find(|port| port.name == name || port.name == callout)
+        .map(|port| port.kind)
+}
+
 /// The result of [`detect_baud`].
 #[derive(Clone, Debug, PartialEq)]
 pub struct Probe {
