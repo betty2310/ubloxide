@@ -33,6 +33,22 @@ impl Timeline {
     }
 }
 
+/// The part of the progress bar to fill, from 0 to 1. Both arguments are
+/// seconds since the start of the file.
+fn progress(position: f64, length: f64) -> f32 {
+    if length <= 0.0 {
+        return 0.0;
+    }
+    let laps = position / length;
+    // A looping replay goes past the end of the file and starts the bar
+    // again. The end itself is a full bar, not the start of a loop.
+    if laps > 1.0 {
+        laps.fract() as f32
+    } else {
+        laps as f32
+    }
+}
+
 impl Render for Timeline {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let Some(replay) = self.receiver.read(cx).link().replay else {
@@ -42,12 +58,7 @@ impl Render for Timeline {
         let (border, track, done) = (theme.border, theme.muted, theme.primary);
         let length = replay.end.seconds_since(replay.start);
         let position = replay.position.seconds_since(replay.start);
-        // A looping replay goes past the end of the file.
-        let fraction = if length > 0.0 {
-            (position / length).fract() as f32
-        } else {
-            0.0
-        };
+        let fraction = progress(position, length);
 
         let play_pause = if replay.playing {
             Button::new("pause")
@@ -96,5 +107,19 @@ impl Render for Timeline {
                     .child(div().h_full().w(relative(fraction)).bg(done)),
             )
             .child(format!("{position:.0} s of {length:.0} s"))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::progress;
+
+    #[test]
+    fn the_bar_is_full_at_the_end_of_the_file_and_starts_again_in_a_loop() {
+        assert_eq!(progress(0.0, 345.0), 0.0);
+        assert_eq!(progress(86.25, 345.0), 0.25);
+        assert_eq!(progress(345.0, 345.0), 1.0);
+        assert_eq!(progress(431.25, 345.0), 0.25);
+        assert_eq!(progress(0.0, 0.0), 0.0);
     }
 }
