@@ -1,0 +1,156 @@
+name: Release
+
+# A tag such as v0.1.0 builds the app for macOS, Windows, and Linux and
+# publishes a GitHub release with the packages. The tag must match the
+# version in Cargo.toml. docs/RELEASE.md says how to cut a release.
+#
+# A pull request that changes the packaging, or a start by hand, builds the
+# same packages and keeps them as artifacts of the run. It publishes nothing.
+on:
+  push:
+    tags: ["v*"]
+  pull_request:
+    paths:
+      - .github/workflows/release.yml
+      - packaging/**
+      - crates/ubloxide/build.rs
+  workflow_dispatch:
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref_type != 'tag' }}
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  version:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: version
+        name: Read the version and compare it with the tag
+        run: |
+          version=$(sed -n '/^\[workspace.package\]/,/^\[/s/^version = "\(.*\)"/\1/p' Cargo.toml)
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "Version $version"
+          if [[ "$GITHUB_REF_TYPE" == tag && "$GITHUB_REF_NAME" != "v$version" ]]; then
+            echo "::error::The tag is $GITHUB_REF_NAME, but Cargo.toml has version $version. Delete the tag, then tag the commit that has the new version."
+            exit 1
+          fi
+
+  macos:
+    needs: version
+    runs-on: macos-latest
+    env:
+      MACOSX_DEPLOYMENT_TARGET: "11.0"
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup target add aarch64-apple-darwin x86_64-apple-darwin
+      - uses: Swatinem/rust-cache@v2
+      # --locked stops a release whose Cargo.lock has the old version.
+      - run: cargo build --release --locked -p ubloxide --target aarch64-apple-darwin --target x86_64-apple-darwin
+      - run: packaging/macos/package.sh "${{ needs.version.outputs.version }}" dist
+      - uses: actions/upload-artifact@v4
+        with:
+          name: package-macos
+          path: dist/
+          if-no-files-found: error
+
+  windows:
+    needs: version
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: Swatinem/rust-cache@v2
+      # crates/ubloxide/build.rs puts the icon into the exe.
+      - run: cargo build --release --locked -p ubloxide
+      - name: Package
+        shell: pwsh
+        run: |
+          $name = "ubloxide-${{ needs.version.outputs.version }}-windows-x86_64"
+          New-Item -ItemType Directory -Path "dist/$name" | Out-Null
+          Copy-Item target/release/ubloxide.exe, LICENSE, README.md -Destination "dist/$name"
+          Compress-Archive -Path "dist/$name" -DestinationPath "dist/$name.zip"
+          Remove-Item -Recurse "dist/$name"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: package-windows
+          path: dist/
+          if-no-files-found: error
+
+  linux:
+    needs: version
+    # The oldest runner, so that the app runs on glibc 2.35 (Ubuntu 22.04,
+    # Debian 12) and newer.
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install GPUI system packages
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev \
+            libx11-xcb-dev libxcb-xkb-dev libvulkan-dev libfontconfig-dev pkg-config clang
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo build --release --locked -p ubloxide
+      # The folders match ~/.local and /usr/local, so one tar command installs
+      # the app, its menu entry, and its icon.
+      - name: Package
+        run: |
+          name="ubloxide-${{ needs.version.outputs.version }}-linux-x86_64"
+          root="dist/$name"
+          install -Dm755 target/release/ubloxide "$root/bin/ubloxide"
+          install -Dm644 packaging/linux/ubloxide.desktop "$root/share/applications/ubloxide.desktop"
+          install -Dm644 packaging/icons/ubloxide-512.png "$root/share/icons/hicolor/512x512/apps/ubloxide.png"
+          install -Dm644 -t "$root/share/doc/ubloxide" LICENSE README.md
+          tar -czf "dist/$name.tar.gz" -C dist "$name"
+          rm -rf "$root"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: package-linux
+          path: dist/
+          if-no-files-found: error
+
+  release:
+    needs: [version, macos, windows, linux]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: package-*
+          path: dist
+          merge-multiple: true
+      - name: Write the checksums and the notes
+        run: |
+          (cd dist && sha256sum -- * > SHA256SUMS.txt && cat SHA256SUMS.txt)
+          sed "s/@VERSION@/$VERSION/g" packaging/release-notes.md > notes.md
+      - name: Keep the release files (no tag)
+        if: github.ref_type != 'tag'
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-dry-run
+          path: |
+            dist/
+            notes.md
+      - name: Publish the release
+        if: github.ref_type == 'tag'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        # A version with a suffix, such as 0.2.0-rc.1, is a pre-release.
+        # GitHub adds the list of merged pull requests below the notes.
+        run: |
+          flags=()
+          if [[ "$VERSION" == *-* ]]; then flags+=(--prerelease); fi
+          gh release create "$GITHUB_REF_NAME" dist/* \
+            --verify-tag --title "ubloxide $VERSION" \
+            --notes-file notes.md --generate-notes "${flags[@]}"

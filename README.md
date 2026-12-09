@@ -100,6 +100,13 @@ Platform needs:
   Set `WAYLAND_DISPLAY=` to force X11.
 - **Windows:** the MSVC Rust toolchain (`x86_64-pc-windows-msvc`) and Visual Studio Build Tools with the "Desktop development with C++" workload.
 
+## Download and release
+
+The [Releases](https://github.com/betty2310/ubloxide/releases) page has a
+`.dmg` for macOS (Apple Silicon and Intel), a `.zip` for Windows, and a
+`.tar.gz` for Linux, with install steps. A version tag such as `v0.2.0`
+builds and publishes them; `docs/RELEASE.md` says how.
+
 ## License
 
 [Apache-2.0](LICENSE), the same license as GPUI and gpui-component.

@@ -3,6 +3,9 @@
 //! `docs/ARCHITECTURE.md` says how the parts fit and which file belongs to
 //! which feature.
 
+// A release build on Windows opens no console window next to the app.
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
 mod app;
 mod cli;
 mod harness;
@@ -42,6 +45,9 @@ fn main() {
                         title: Some("ubloxide".into()),
                         ..TitleBar::title_bar_options()
                     }),
+                    // Linux desktops match the window to ubloxide.desktop
+                    // and its icon by this ID.
+                    app_id: Some("ubloxide".into()),
                     ..TitleBar::window_options()
                 },
                 cx,

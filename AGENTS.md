@@ -11,6 +11,7 @@ data. See README.md for the build needs of each platform.
 - Before a commit: `cargo fmt --all` and `cargo clippy --workspace --all-targets -- -D warnings`
 - Measure speed and capture each panel: `cargo xtask proof` (README.md has the command for Linux without a display)
 - Linux needs the GPUI system packages that README.md lists.
+- Release: push a tag `vX.Y.Z` that matches the version in `Cargo.toml`. See `docs/RELEASE.md`.
 
 ## Rules
 
