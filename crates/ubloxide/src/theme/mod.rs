@@ -1,0 +1,170 @@
+//! The look of the app: Zed's One Dark and One Light colors, the bundled
+//! JetBrains Mono font, and the colors that only this app needs, such as one
+//! color for each GNSS constellation.
+//!
+//! The colors of gpui-component's theme are in `themes.json`, so buttons,
+//! tabs, menus, lists, and tables follow the theme by themselves. Read them
+//! with `cx.theme()`. Read the app colors with [`palette`]. `docs/THEME.md`
+//! says which color to use for what.
+
+use std::borrow::Cow;
+use std::rc::Rc;
+
+use gnss_core::msg::Gnss;
+use gpui_kit::component::{Theme, ThemeConfig, ThemeMode, ThemeSet};
+use gpui_kit::*;
+
+use crate::settings::{FontChoice, Settings, ThemeChoice};
+
+/// The family name inside the bundled font files. The files have no
+/// ligatures, so `->` and `!=` in data stay as typed.
+pub const JETBRAINS_MONO: &str = "JetBrains Mono NL";
+
+const FONTS: [&[u8]; 4] = [
+    include_bytes!("../../assets/fonts/JetBrainsMonoNL-Regular.ttf"),
+    include_bytes!("../../assets/fonts/JetBrainsMonoNL-Medium.ttf"),
+    include_bytes!("../../assets/fonts/JetBrainsMonoNL-SemiBold.ttf"),
+    include_bytes!("../../assets/fonts/JetBrainsMonoNL-Bold.ttf"),
+];
+
+/// The colors that gpui-component's theme has no place for.
+// The panel slices read the constellation colors as they land.
+#[allow(dead_code)]
+#[derive(Clone, Debug)]
+pub struct Palette {
+    pub gps: Hsla,
+    pub galileo: Hsla,
+    pub glonass: Hsla,
+    pub beidou: Hsla,
+    pub qzss: Hsla,
+    pub sbas: Hsla,
+    pub navic: Hsla,
+    /// A constellation that the app does not know.
+    pub other_gnss: Hsla,
+    /// The colors of the lines in a chart, in this order.
+    pub series: [Hsla; 5],
+    /// The Rust orange of the app icon. Only for small brand marks, never
+    /// for state: orange is not a warning.
+    pub brand: Hsla,
+}
+
+impl Global for Palette {}
+
+#[allow(dead_code)]
+impl Palette {
+    pub fn gnss(&self, gnss: Gnss) -> Hsla {
+        match gnss {
+            Gnss::Gps => self.gps,
+            Gnss::Galileo => self.galileo,
+            Gnss::Glonass => self.glonass,
+            Gnss::BeiDou => self.beidou,
+            Gnss::Qzss => self.qzss,
+            Gnss::Sbas => self.sbas,
+            Gnss::NavIc => self.navic,
+            Gnss::Other(_) => self.other_gnss,
+        }
+    }
+
+    /// The syntax colors of One Dark, so that the data looks like Zed.
+    fn dark() -> Self {
+        Self {
+            gps: rgb(0x74ade8).into(),
+            galileo: rgb(0xb477cf).into(),
+            glonass: rgb(0xbf956a).into(),
+            beidou: rgb(0x6eb4bf).into(),
+            qzss: rgb(0xa1c181).into(),
+            sbas: rgb(0xa9afbc).into(),
+            navic: rgb(0xdfc184).into(),
+            other_gnss: rgb(0x788ca6).into(),
+            series: [0x74ade8, 0xdfc184, 0xb477cf, 0x6eb4bf, 0xd07277].map(|c| rgb(c).into()),
+            brand: rgb(0xf26a21).into(),
+        }
+    }
+
+    /// The syntax colors of One Light.
+    fn light() -> Self {
+        Self {
+            gps: rgb(0x5c78e2).into(),
+            galileo: rgb(0xa449ab).into(),
+            glonass: rgb(0xad6e25).into(),
+            beidou: rgb(0x3882b7).into(),
+            qzss: rgb(0x669f59).into(),
+            sbas: rgb(0x58585a).into(),
+            navic: rgb(0xc18401).into(),
+            other_gnss: rgb(0x7274a7).into(),
+            series: [0x5c78e2, 0xc18401, 0xa449ab, 0x3882b7, 0xd36151].map(|c| rgb(c).into()),
+            brand: rgb(0xe2561b).into(),
+        }
+    }
+}
+
+/// The app colors of the theme on screen.
+pub fn palette(cx: &App) -> &Palette {
+    cx.global::<Palette>()
+}
+
+/// Loads the fonts and the two themes, and shows the theme of the settings.
+/// Call it once, after `gpui_kit::init`.
+pub fn init(settings: Settings, cx: &mut App) {
+    let fonts = FONTS.iter().map(|bytes| Cow::Borrowed(*bytes)).collect();
+    if let Err(error) = cx.text_system().add_fonts(fonts) {
+        eprintln!("Cannot load the JetBrains Mono font: {error}");
+    }
+    let set: ThemeSet = serde_json::from_str(include_str!("themes.json"))
+        .expect("themes.json is a valid gpui-component theme set");
+    let config = |mode: ThemeMode| -> Rc<ThemeConfig> {
+        let found = set.themes.iter().find(|theme| theme.mode == mode);
+        Rc::new(
+            found
+                .expect("themes.json has a light and a dark theme")
+                .clone(),
+        )
+    };
+    let (light, dark) = (config(ThemeMode::Light), config(ThemeMode::Dark));
+    Theme::update(cx, |theme| {
+        theme.light_theme = light;
+        theme.dark_theme = dark;
+    });
+    cx.set_global(settings);
+    apply(None, cx);
+}
+
+/// Shows the theme and the font of the [`Settings`] global. Call it again
+/// when the settings or the light or dark mode of the system change.
+pub fn apply(window: Option<&mut Window>, cx: &mut App) {
+    let settings = *cx.global::<Settings>();
+    let mode = match settings.theme {
+        ThemeChoice::Light => ThemeMode::Light,
+        ThemeChoice::Dark => ThemeMode::Dark,
+        ThemeChoice::System => match &window {
+            Some(window) => window.appearance().into(),
+            None => cx.window_appearance().into(),
+        },
+    };
+    Theme::change(mode, window, cx);
+    Theme::update(cx, |theme| match settings.font {
+        FontChoice::JetBrainsMono => {
+            theme.font_family = JETBRAINS_MONO.into();
+            theme.mono_font_family = JETBRAINS_MONO.into();
+        }
+        FontChoice::System => {
+            theme.font_family = ".SystemUIFont".into();
+            theme.mono_font_family = system_mono_font().into();
+        }
+    });
+    cx.set_global(if mode.is_dark() {
+        Palette::dark()
+    } else {
+        Palette::light()
+    });
+}
+
+fn system_mono_font() -> &'static str {
+    if cfg!(target_os = "macos") {
+        "Menlo"
+    } else if cfg!(target_os = "windows") {
+        "Consolas"
+    } else {
+        "DejaVu Sans Mono"
+    }
+}

@@ -7,10 +7,13 @@ mod app;
 mod cli;
 mod harness;
 mod panels;
+mod settings;
+mod theme;
 mod widgets;
 
 use std::time::Instant;
 
+use gpui_kit::component::TitleBar;
 use gpui_kit::*;
 
 fn main() {
@@ -28,19 +31,23 @@ fn main() {
         .with_assets(gpui_kit::assets::Assets)
         .run(move |cx| {
             gpui_kit::init(cx);
+            theme::init(settings::Settings::load(), cx);
             cx.on_window_closed(|cx, _| cx.quit()).detach();
             let bounds = Bounds::centered(None, size(px(1280.), px(800.)), cx);
             gpui_kit::open_window(
                 WindowOptions {
                     window_bounds: Some(WindowBounds::Windowed(bounds)),
+                    // The app draws its own title bar, as Zed does.
                     titlebar: Some(TitlebarOptions {
                         title: Some("ubloxide".into()),
-                        ..Default::default()
+                        ..TitleBar::title_bar_options()
                     }),
-                    ..Default::default()
+                    ..TitleBar::window_options()
                 },
                 cx,
-                move |_, cx| cx.new(|cx| app::Workspace::new(options, process_start, cx)),
+                move |window, cx| {
+                    cx.new(|cx| app::Workspace::new(options, process_start, window, cx))
+                },
             )
             .detach_and_log_err(cx);
         });

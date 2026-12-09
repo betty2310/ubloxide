@@ -15,7 +15,9 @@
 //! for each live receiver, named by its number and its port. A file replay
 //! is not recorded again.
 
-// The shell of the design thread calls these. Remove this line when it does.
+// The shell calls `is_recording` and `stop`. It starts each recording
+// through `ReceiverSetup::all_messages_on_then_record`, so that the file
+// header has the configuration, and does not call `start` or `toggle`.
 #![allow(dead_code)]
 
 use std::path::Path;

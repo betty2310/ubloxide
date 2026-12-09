@@ -1,9 +1,13 @@
-//! The window: one tab for each receiver, and the bar above the tabs.
+//! The window: the title bar, the sidebar, the tabs of the receiver on
+//! screen, and the status bar.
 
+mod empty_state;
 mod message_setup;
 pub mod overview;
 pub mod receiver;
 pub mod recording;
+mod sidebar;
+mod status_bar;
 mod tab;
 mod workspace;
 

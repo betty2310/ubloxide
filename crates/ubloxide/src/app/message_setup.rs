@@ -52,7 +52,6 @@ impl ReceiverSetup {
     /// Turns on all messages, then starts the recording into `path` when the
     /// setup ended. The setup reads the configuration before the recording
     /// starts, so the recorder can copy it to the start of the file.
-    #[expect(dead_code, reason = "the Record action of the new shell calls it")]
     pub fn all_messages_on_then_record(&mut self, path: PathBuf, cx: &App) {
         let command = self.setup.enable_all_then_record(path);
         self.send(command, cx);
