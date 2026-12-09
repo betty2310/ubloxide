@@ -117,11 +117,12 @@ impl Describe for NavSig {
             Field::new(
                 "signal",
                 format!(
-                    "{} {}: {} dB-Hz, {}{used}",
+                    "{} {}: {} dB-Hz, {}, prRes {:.1} m{used}",
                     sig.label(),
                     sig.signal_name(),
                     sig.cno_dbhz,
-                    sig.quality.text()
+                    sig.quality.text(),
+                    sig.pr_residual_m
                 ),
             )
         }));
