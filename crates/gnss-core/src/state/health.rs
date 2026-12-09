@@ -15,6 +15,9 @@ pub struct HealthStore {
     pub rtcm_frames: u64,
     /// UBX messages whose decoder rejected the payload.
     pub malformed: u64,
+    /// Frames where a decoder or a store panicked. Such a frame is in the
+    /// recording, but the views miss it.
+    pub panics: u64,
     pub framer: FramerStats,
     pub first_frame: Option<StreamTime>,
     pub last_frame: Option<StreamTime>,

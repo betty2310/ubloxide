@@ -38,7 +38,7 @@ impl Render for HealthPanel {
             }
             None => "Off".to_owned(),
         };
-        let rows: [(&str, String); 8] = [
+        let rows: [(&str, String); 9] = [
             ("Received", byte_count(health.bytes)),
             ("UBX messages", health.ubx_frames.to_string()),
             ("NMEA sentences", health.nmea_frames.to_string()),
@@ -49,6 +49,7 @@ impl Render for HealthPanel {
                 health.framer.skipped_bytes.to_string(),
             ),
             ("Malformed messages", health.malformed.to_string()),
+            ("Decoder panics", health.panics.to_string()),
             ("Recording", recording),
         ];
         let rows = rows.map(|(name, value)| (name.into(), value.into()));

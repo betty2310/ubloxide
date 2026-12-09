@@ -8,10 +8,11 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
+use gnss_core::state::FrameCx;
 use gnss_core::time::StreamTime;
 use gnss_core::time_index::TimeIndex;
 use gnss_core::ubx::{self, MessageKey};
-use gnss_link::task::TaskState;
+use gnss_link::task::{LinkIo, LinkTask, TaskState};
 use gnss_link::tasks::identify::Identify;
 use gnss_link::{
     Command, LinkState, ReceiverConfig, ReceiverHandle, ReplayCommand, Snapshot, SourceSpec,
@@ -234,6 +235,52 @@ fn a_looping_file_with_no_nav_pvt_plays_one_time() {
     });
     assert_eq!(end.state.health.ubx_frames, 3);
     handle.close();
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// A task with a bug: it panics on the first frame it sees.
+struct Faulty;
+
+impl LinkTask for Faulty {
+    fn name(&self) -> &'static str {
+        "Faulty"
+    }
+
+    fn start(&mut self, _io: &mut dyn LinkIo) -> TaskState {
+        TaskState::Running
+    }
+
+    fn on_frame(&mut self, _cx: &FrameCx, _io: &mut dyn LinkIo) -> TaskState {
+        panic!("a bug in a task; the test output shows this message")
+    }
+}
+
+#[test]
+fn a_panic_in_a_task_fails_the_task_and_the_recording_stays_complete() {
+    let dir = temp_dir("task-panic");
+    let recording = dir.join("rx2.ubx");
+    let mut config = replay(1000.0, false);
+    config.record_to = Some(recording.clone());
+    let handle = ReceiverHandle::spawn(config, || {});
+    handle.send(Command::Run(Box::new(Faulty)));
+
+    let end = wait_for(&handle, "the replay ends", |s| {
+        s.link.state == LinkState::Ended
+    });
+    let task = end.link.task.as_ref().unwrap();
+    assert_eq!(task.name, "Faulty");
+    assert!(matches!(task.state, TaskState::Failed(_)), "{task:?}");
+    // The views have every frame, also the one the task saw.
+    assert_eq!(end.state.health.ubx_frames, RX2_UBX_FRAMES);
+    assert_eq!(nav_pvt_count(&end), RX2_NAV_PVT);
+    assert_eq!(end.state.health.panics, 0);
+    assert_eq!(end.link.recording_error, None);
+
+    handle.close();
+    assert_eq!(
+        std::fs::read(&recording).unwrap(),
+        std::fs::read(RX2).unwrap()
+    );
     std::fs::remove_dir_all(&dir).unwrap();
 }
 

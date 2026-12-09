@@ -10,6 +10,7 @@
 
 use std::collections::VecDeque;
 use std::io;
+use std::panic::{self, AssertUnwindSafe};
 use std::time::{Duration, Instant};
 
 use gnss_core::state::FrameCx;
@@ -52,6 +53,13 @@ pub struct TaskReport {
     pub state: TaskState,
 }
 
+/// Calls the code of a task. A panic there fails that task and nothing
+/// else: the thread that runs the tasks also writes the recording.
+fn guarded(call: impl FnOnce() -> TaskState) -> TaskState {
+    panic::catch_unwind(AssertUnwindSafe(call))
+        .unwrap_or_else(|_| TaskState::Failed("The task stopped on an internal error.".to_owned()))
+}
+
 /// Runs the tasks of one receiver, one after the other.
 #[derive(Default)]
 pub(crate) struct TaskRunner {
@@ -68,7 +76,7 @@ impl TaskRunner {
 
     pub fn on_frame(&mut self, cx: &FrameCx, io: &mut dyn LinkIo) {
         if let Some((task, _)) = &mut self.active {
-            let state = task.on_frame(cx, io);
+            let state = guarded(|| task.on_frame(cx, io));
             self.advance(state, io);
         }
     }
@@ -78,7 +86,7 @@ impl TaskRunner {
         let Some((task, started)) = &mut self.active else {
             return false;
         };
-        let state = task.on_tick(started.elapsed(), io);
+        let state = guarded(|| task.on_tick(started.elapsed(), io));
         let changed = state != TaskState::Running;
         self.advance(state, io);
         changed
@@ -102,7 +110,7 @@ impl TaskRunner {
             let Some(mut task) = self.waiting.pop_front() else {
                 return;
             };
-            let state = task.start(io);
+            let state = guarded(|| task.start(io));
             self.report = Some(TaskReport {
                 name: task.name(),
                 state: state.clone(),

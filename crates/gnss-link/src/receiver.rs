@@ -11,6 +11,7 @@
 //! - The UI sends [`Command`]s through a channel. The thread reads them
 //!   between two reads of the source, which is at most 20 ms later.
 
+use std::panic::{self, AssertUnwindSafe};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -138,7 +139,18 @@ impl ReceiverHandle {
         };
         let thread = thread::Builder::new()
             .name(format!("receiver {}", source.label()))
-            .spawn(move || worker.run())
+            .spawn(move || {
+                let mut worker = worker;
+                // The guards around the decoders, the stores, and the tasks
+                // keep the thread alive. This one is for a panic in other
+                // code, such as a source: the UI must see that the thread
+                // stopped. The recorder has no buffer, so the file is whole.
+                if panic::catch_unwind(AssertUnwindSafe(|| worker.run())).is_err() {
+                    let stopped = "The receiver thread stopped on an internal error.";
+                    worker.link.state = LinkState::Failed(stopped.to_owned());
+                    worker.publish(None);
+                }
+            })
             .expect("the system can start a thread");
         Self {
             source,
@@ -195,7 +207,7 @@ impl LinkIo for SourceIo<'_> {
 }
 
 impl Worker {
-    fn run(mut self) {
+    fn run(&mut self) {
         self.publish(None);
         let mut source = match source::open(&self.config.source) {
             Ok(source) => source,
@@ -347,12 +359,28 @@ fn apply_frame(
     time: StreamTime,
     frame: &Frame,
 ) {
-    let msg = msg::decode(frame);
-    let cx = FrameCx {
-        time,
-        frame,
-        msg: &msg,
+    // The decoders and the stores are the code of the feature slices. A
+    // panic in one of them must not stop this thread, because this thread
+    // also writes the recording. The frame is then lost for the views only.
+    let decoded = panic::catch_unwind(AssertUnwindSafe(|| {
+        let msg = msg::decode(frame);
+        state.apply(&FrameCx {
+            time,
+            frame,
+            msg: &msg,
+        });
+        msg
+    }));
+    let Ok(msg) = decoded else {
+        state.health.panics += 1;
+        return;
     };
-    state.apply(&cx);
-    tasks.on_frame(&cx, io);
+    tasks.on_frame(
+        &FrameCx {
+            time,
+            frame,
+            msg: &msg,
+        },
+        io,
+    );
 }
