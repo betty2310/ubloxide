@@ -257,7 +257,12 @@ impl Worker {
                         apply_frame(&mut self.state, &mut self.tasks, &mut io, time, &frame);
                     });
                     self.state.health.note_chunk(len, self.reader.stats);
-                    if let Some(replay) = source.replay() {
+                    // A checkpoint restarts the framer empty, so it must
+                    // not be taken while the framer holds bytes, such as
+                    // a cut frame in a corrupt file.
+                    if let Some(replay) = source.replay()
+                        && self.reader.pending_len() == 0
+                    {
                         replay.offer_state(&self.state, self.reader.stats);
                     }
                     last_time = time;

@@ -123,8 +123,9 @@ pub trait Replay {
     fn control(&mut self, command: ReplayCommand);
     fn status(&self) -> ReplayStatus;
 
-    /// Called after the frames of each [`Chunk::Data`] went into the state.
-    /// The replay can keep a copy as a checkpoint; a copy is cheap.
+    /// Called after the frames of each [`Chunk::Data`] went into the state,
+    /// when the framer holds no bytes. The replay can keep a copy as a
+    /// checkpoint; a copy is cheap.
     fn offer_state(&mut self, _state: &ReceiverState, _framer: FramerStats) {}
 
     /// Called after [`Chunk::Restart`]: the checkpoint the bytes that follow

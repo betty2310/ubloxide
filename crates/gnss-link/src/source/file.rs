@@ -438,7 +438,9 @@ mod tests {
                         });
                     });
                     self.state.health.note_chunk(len, self.reader.stats);
-                    self.source.offer_state(&self.state, self.reader.stats);
+                    if self.reader.pending_len() == 0 {
+                        self.source.offer_state(&self.state, self.reader.stats);
+                    }
                     self.bytes += len as u64;
                 }
                 Chunk::Restart => match self.source.take_checkpoint() {
@@ -599,6 +601,48 @@ mod tests {
         replay.seek(307_000);
         assert_eq!(replay.restarts.len(), 2);
         assert_eq!(replay.nav_pvt(), 307);
+    }
+
+    #[test]
+    fn a_seek_through_a_corrupt_epoch_end_gives_the_state_of_a_full_play() {
+        // Before 6 of each 7 NAV-PVT of rx2, a cut UBX header claims 512
+        // payload bytes. The framer holds it past the epoch end, finds the
+        // bad checksum in the next epoch, and then reads the frames behind
+        // it. A checkpoint there would lose those frames.
+        let dir = std::env::temp_dir().join(format!("ubloxide-cut-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("cut.ubx");
+        let mut bytes = Vec::new();
+        let mut pvt = 0;
+        FrameReader::default().push(&std::fs::read(RX2).unwrap(), |frame| {
+            if frame.ubx_key() == Some(MessageKey::NAV_PVT) {
+                if pvt % 7 != 0 {
+                    bytes.extend_from_slice(&[0xB5, 0x62, 0x01, 0x35, 0x00, 0x02]);
+                }
+                pvt += 1;
+            }
+            bytes.extend_from_slice(&frame.bytes);
+        });
+        std::fs::write(&path, bytes).unwrap();
+
+        let mut replay = Replayer::open(&path, 1000.0);
+        replay.source.checkpoint_step_bytes = 0;
+        replay.play_to_end();
+        assert!(!replay.source.checkpoints.is_empty());
+        replay.seek(300_000);
+        assert_ne!(replay.restarts, vec![0], "the seek used a checkpoint");
+        let mut full = Replayer::open(&path, 1.0);
+        full.seek(300_000);
+
+        let (a, b) = (&replay.state.health, &full.state.health);
+        assert!(b.framer.bad_checksums > 30, "{:?}", b.framer);
+        assert_eq!(a.ubx_frames, b.ubx_frames);
+        assert_eq!(a.framer, b.framer);
+        assert_eq!(
+            replay.state.messages.get("NAV-CLOCK").unwrap().count,
+            full.state.messages.get("NAV-CLOCK").unwrap().count
+        );
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
