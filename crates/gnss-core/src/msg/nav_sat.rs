@@ -62,9 +62,25 @@ impl NavSat {
 
 impl Describe for NavSat {
     fn fields(&self) -> Vec<Field> {
-        vec![
+        let mut fields = vec![
             Field::new("iTOW", format!("{} ms", self.itow_ms)),
             Field::new("numSvs", self.satellites.len()),
-        ]
+        ];
+        fields.extend(self.satellites.iter().map(|sat| {
+            let elevation = sat
+                .elevation_deg
+                .map_or("?".to_owned(), |el| el.to_string());
+            let used = if sat.used { ", used" } else { "" };
+            Field::new(
+                "satellite",
+                format!(
+                    "{}: {} dB-Hz, el {elevation}°, az {}°{used}",
+                    sat.label(),
+                    sat.cno_dbhz,
+                    sat.azimuth_deg
+                ),
+            )
+        }));
+        fields
     }
 }

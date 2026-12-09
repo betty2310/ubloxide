@@ -1,18 +1,21 @@
 //! The satellites of the newest NAV-SAT, for the sky plot. Owner: the sky
 //! and signals slice.
 
+use std::sync::Arc;
+
 use super::FrameCx;
 use crate::msg::{Message, SatInfo};
 
 #[derive(Clone, Debug, Default)]
 pub struct SkyStore {
-    pub satellites: Vec<SatInfo>,
+    /// Shared, so that a snapshot copies one pointer.
+    pub satellites: Arc<[SatInfo]>,
 }
 
 impl SkyStore {
     pub fn apply(&mut self, cx: &FrameCx) {
         if let Message::NavSat(sat) = cx.msg {
-            self.satellites.clone_from(&sat.satellites);
+            self.satellites = sat.satellites.as_slice().into();
         }
     }
 }
