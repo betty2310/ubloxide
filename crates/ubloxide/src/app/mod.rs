@@ -2,6 +2,7 @@
 
 pub mod overview;
 pub mod receiver;
+pub mod recording;
 mod tab;
 mod workspace;
 

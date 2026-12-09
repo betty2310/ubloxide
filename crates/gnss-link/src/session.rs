@@ -13,11 +13,18 @@ pub struct Session {
 
 impl Session {
     /// A session that starts at `start`, in a new folder below `root`, such
-    /// as `root/20261207-000506`.
+    /// as `root/20261207-000506`. When that folder exists, as after a stop
+    /// and a new start in the same second, it is `20261207-000506-2`.
     pub fn new(root: &Path, start: StreamTime) -> Self {
-        Self {
-            dir: root.join(utc_stamp(start)),
-        }
+        let stamp = utc_stamp(start);
+        let dir = (1..)
+            .map(|n| match n {
+                1 => root.join(&stamp),
+                n => root.join(format!("{stamp}-{n}")),
+            })
+            .find(|dir| !dir.exists())
+            .expect("a free folder name");
+        Self { dir }
     }
 
     /// The file of receiver number `number` (from 1), such as
@@ -98,5 +105,18 @@ mod tests {
             session.file_for(2, "192.168.1.20:2101"),
             Path::new("recordings/20261130-005320/rx2_192_168_1_20_2101.ubx")
         );
+    }
+
+    #[test]
+    fn a_second_session_in_the_same_second_gets_its_own_folder() {
+        let root = std::env::temp_dir().join(format!("ubloxide-session-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let start = StreamTime(1_796_000_000_123);
+        let first = Session::new(&root, start);
+        std::fs::create_dir_all(&first.dir).unwrap();
+        let second = Session::new(&root, start);
+        assert_eq!(first.dir, root.join("20261130-005320"));
+        assert_eq!(second.dir, root.join("20261130-005320-2"));
+        std::fs::remove_dir_all(&root).unwrap();
     }
 }
