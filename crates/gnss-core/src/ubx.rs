@@ -1,9 +1,9 @@
-//! UBX framing: `B5 62 class id len_lo len_hi payload ck_a ck_b`.
+//! UBX message identity and encoding: `B5 62 class id len_lo len_hi payload ck_a ck_b`.
 
-const SYNC: [u8; 2] = [0xB5, 0x62];
+pub const SYNC: [u8; 2] = [0xB5, 0x62];
 /// Sync (2) + class (1) + id (1) + length (2).
-const HEADER_LEN: usize = 6;
-const CHECKSUM_LEN: usize = 2;
+pub const HEADER_LEN: usize = 6;
+pub const CHECKSUM_LEN: usize = 2;
 
 /// Identifies a UBX message type by its class and ID bytes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -13,8 +13,24 @@ pub struct MessageKey {
 }
 
 impl MessageKey {
+    pub const NAV_STATUS: Self = Self::new(0x01, 0x03);
     pub const NAV_PVT: Self = Self::new(0x01, 0x07);
+    pub const NAV_HPPOSLLH: Self = Self::new(0x01, 0x14);
+    pub const NAV_CLOCK: Self = Self::new(0x01, 0x22);
     pub const NAV_SAT: Self = Self::new(0x01, 0x35);
+    pub const NAV_SIG: Self = Self::new(0x01, 0x43);
+    pub const RXM_SFRBX: Self = Self::new(0x02, 0x13);
+    pub const RXM_RAWX: Self = Self::new(0x02, 0x15);
+    pub const ACK_NAK: Self = Self::new(0x05, 0x00);
+    pub const ACK_ACK: Self = Self::new(0x05, 0x01);
+    pub const CFG_VALSET: Self = Self::new(0x06, 0x8A);
+    pub const CFG_VALGET: Self = Self::new(0x06, 0x8B);
+    pub const MON_VER: Self = Self::new(0x0A, 0x04);
+    pub const MON_TXBUF: Self = Self::new(0x0A, 0x08);
+    pub const MON_SPAN: Self = Self::new(0x0A, 0x31);
+    pub const MON_RF: Self = Self::new(0x0A, 0x38);
+    pub const SEC_SIG: Self = Self::new(0x27, 0x09);
+    pub const SEC_SIGLOG: Self = Self::new(0x27, 0x10);
 
     pub const fn new(class: u8, id: u8) -> Self {
         Self { class, id }
@@ -74,72 +90,45 @@ impl MessageKey {
             (0x27, 0x03) => "SEC-UNIQID",
             (0x27, 0x09) => "SEC-SIG",
             (0x27, 0x10) => "SEC-SIGLOG",
+            (0x01, 0x17) => "NAV-PVAT",
+            (0x01, 0x05) => "NAV-ATT",
+            (0x02, 0x32) => "RXM-RTCM",
+            (0x02, 0x34) => "RXM-COR",
+            (0x02, 0x59) => "RXM-RLM",
+            (0x02, 0x72) => "RXM-SPARTN",
+            (0x04, 0x00) => "INF-ERROR",
+            (0x04, 0x01) => "INF-WARNING",
+            (0x04, 0x02) => "INF-NOTICE",
+            (0x04, 0x03) => "INF-TEST",
+            (0x04, 0x04) => "INF-DEBUG",
+            (0x06, 0x8C) => "CFG-VALDEL",
+            (0x10, 0x02) => "ESF-MEAS",
+            (0x10, 0x03) => "ESF-RAW",
+            (0x10, 0x14) => "ESF-ALG",
+            (0x10, 0x15) => "ESF-INS",
+            (0x0D, 0x03) => "TIM-TM2",
+            (0x0D, 0x06) => "TIM-VRFY",
             _ => return None,
         };
         Some(name)
     }
 }
 
-/// One UBX message with a valid checksum.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Frame {
-    pub key: MessageKey,
-    pub payload: Vec<u8>,
-}
-
-/// Splits a byte stream into UBX frames.
-///
-/// Push bytes in chunks of any size, as they come from a file or a serial
-/// port. Bytes outside UBX frames, such as NMEA sentences, are skipped.
-#[derive(Debug, Default)]
-pub struct FrameReader {
-    pending: Vec<u8>,
-    /// Sync patterns whose frame failed the checksum. Some are real
-    /// corruption; others are `B5 62` bytes inside non-UBX data.
-    pub bad_checksums: u64,
-}
-
-impl FrameReader {
-    pub fn push(&mut self, bytes: &[u8], mut on_frame: impl FnMut(Frame)) {
-        self.pending.extend_from_slice(bytes);
-        let mut consumed = 0;
-        loop {
-            let rest = &self.pending[consumed..];
-            let Some(sync_at) = rest.windows(2).position(|pair| pair == SYNC) else {
-                // A trailing B5 can be the first half of the next sync pattern.
-                let keep = usize::from(rest.last() == Some(&SYNC[0]));
-                consumed = self.pending.len() - keep;
-                break;
-            };
-            consumed += sync_at;
-            let frame = &self.pending[consumed..];
-            if frame.len() < HEADER_LEN {
-                break;
-            }
-            let payload_len = usize::from(u16::from_le_bytes([frame[4], frame[5]]));
-            let frame_len = HEADER_LEN + payload_len + CHECKSUM_LEN;
-            if frame.len() < frame_len {
-                break;
-            }
-            let checksum_at = HEADER_LEN + payload_len;
-            if checksum(&frame[2..checksum_at]) == [frame[checksum_at], frame[checksum_at + 1]] {
-                on_frame(Frame {
-                    key: MessageKey::new(frame[2], frame[3]),
-                    payload: frame[HEADER_LEN..checksum_at].to_vec(),
-                });
-                consumed += frame_len;
-            } else {
-                self.bad_checksums += 1;
-                // The sync bytes were not a frame start; search again after them.
-                consumed += 1;
-            }
-        }
-        self.pending.drain(..consumed);
-    }
+/// Builds a complete UBX frame, such as a poll request or a CFG-VALSET.
+pub fn encode(key: MessageKey, payload: &[u8]) -> Vec<u8> {
+    let len = u16::try_from(payload.len()).expect("a UBX payload is at most 65535 bytes");
+    let mut frame = Vec::with_capacity(HEADER_LEN + payload.len() + CHECKSUM_LEN);
+    frame.extend_from_slice(&SYNC);
+    frame.extend_from_slice(&[key.class, key.id]);
+    frame.extend_from_slice(&len.to_le_bytes());
+    frame.extend_from_slice(payload);
+    let checksum = checksum(&frame[2..]);
+    frame.extend_from_slice(&checksum);
+    frame
 }
 
 /// The 8-bit Fletcher checksum over class, ID, length, and payload.
-fn checksum(bytes: &[u8]) -> [u8; 2] {
+pub fn checksum(bytes: &[u8]) -> [u8; 2] {
     let (mut a, mut b) = (0u8, 0u8);
     for &byte in bytes {
         a = a.wrapping_add(byte);
@@ -152,57 +141,17 @@ fn checksum(bytes: &[u8]) -> [u8; 2] {
 mod tests {
     use super::*;
 
-    // Frames copied from the u-blox interface description, so the expected
-    // checksums do not come from this code.
-    const ACK_ACK_CFG_PRT: [u8; 10] = [0xB5, 0x62, 0x05, 0x01, 0x02, 0x00, 0x06, 0x00, 0x0E, 0x37];
-    const MON_VER_POLL: [u8; 8] = [0xB5, 0x62, 0x0A, 0x04, 0x00, 0x00, 0x0E, 0x34];
-
-    fn read_in_chunks(stream: &[u8], chunk: usize) -> (Vec<Frame>, u64) {
-        let mut reader = FrameReader::default();
-        let mut frames = Vec::new();
-        for part in stream.chunks(chunk) {
-            reader.push(part, |frame| frames.push(frame));
-        }
-        (frames, reader.bad_checksums)
-    }
-
     #[test]
-    fn splits_frames_split_across_chunks_and_skips_nmea() {
-        let mut stream = b"$GNGGA,,,,,,0,00,99.99,,,,,,*56\r\n".to_vec();
-        stream.extend_from_slice(&ACK_ACK_CFG_PRT);
-        stream.extend_from_slice(b"\xB5"); // a lone sync byte before a real frame
-        stream.extend_from_slice(&MON_VER_POLL);
-
-        for chunk in [1, 3, 7, stream.len()] {
-            let (frames, bad) = read_in_chunks(&stream, chunk);
-            assert_eq!(
-                frames,
-                vec![
-                    Frame {
-                        key: MessageKey::new(0x05, 0x01),
-                        payload: vec![0x06, 0x00]
-                    },
-                    Frame {
-                        key: MessageKey::new(0x0A, 0x04),
-                        payload: vec![]
-                    },
-                ],
-                "chunk size {chunk}"
-            );
-            assert_eq!(bad, 0, "chunk size {chunk}");
-        }
-    }
-
-    #[test]
-    fn drops_a_corrupt_frame_and_keeps_the_next_one() {
-        let mut corrupt = ACK_ACK_CFG_PRT;
-        corrupt[7] ^= 0xFF;
-        let mut stream = corrupt.to_vec();
-        stream.extend_from_slice(&MON_VER_POLL);
-
-        let (frames, bad) = read_in_chunks(&stream, 4);
-        assert_eq!(frames.len(), 1);
-        assert_eq!(frames[0].key.name(), Some("MON-VER"));
-        assert_eq!(bad, 1);
+    fn encodes_the_frames_printed_in_the_interface_description() {
+        // Copied from the u-blox interface description, so the expected
+        // checksums do not come from this code.
+        assert_eq!(
+            encode(MessageKey::MON_VER, &[]),
+            [0xB5, 0x62, 0x0A, 0x04, 0x00, 0x00, 0x0E, 0x34]
+        );
+        assert_eq!(
+            encode(MessageKey::ACK_ACK, &[0x06, 0x00]),
+            [0xB5, 0x62, 0x05, 0x01, 0x02, 0x00, 0x06, 0x00, 0x0E, 0x37]
+        );
     }
 }
