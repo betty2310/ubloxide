@@ -25,7 +25,10 @@ pub struct ReceiverState {
 impl ReceiverState {
     pub fn apply(&mut self, frame: &Frame) {
         self.frame_count += 1;
-        match self.messages.binary_search_by_key(&frame.key, |stats| stats.key) {
+        match self
+            .messages
+            .binary_search_by_key(&frame.key, |stats| stats.key)
+        {
             Ok(ix) => {
                 let stats = &mut self.messages[ix];
                 stats.count += 1;
@@ -33,7 +36,11 @@ impl ReceiverState {
             }
             Err(ix) => self.messages.insert(
                 ix,
-                MessageStats { key: frame.key, count: 1, last_payload_len: frame.payload.len() },
+                MessageStats {
+                    key: frame.key,
+                    count: 1,
+                    last_payload_len: frame.payload.len(),
+                },
             ),
         }
 

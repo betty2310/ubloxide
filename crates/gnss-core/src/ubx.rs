@@ -178,8 +178,14 @@ mod tests {
             assert_eq!(
                 frames,
                 vec![
-                    Frame { key: MessageKey::new(0x05, 0x01), payload: vec![0x06, 0x00] },
-                    Frame { key: MessageKey::new(0x0A, 0x04), payload: vec![] },
+                    Frame {
+                        key: MessageKey::new(0x05, 0x01),
+                        payload: vec![0x06, 0x00]
+                    },
+                    Frame {
+                        key: MessageKey::new(0x0A, 0x04),
+                        payload: vec![]
+                    },
                 ],
                 "chunk size {chunk}"
             );

@@ -29,7 +29,11 @@ impl Recording {
         if !frames.is_empty() && epoch_starts.first() != Some(&0) {
             epoch_starts.insert(0, 0);
         }
-        Self { frames, epoch_starts, bad_checksums: reader.bad_checksums }
+        Self {
+            frames,
+            epoch_starts,
+            bad_checksums: reader.bad_checksums,
+        }
     }
 
     pub fn frame_count(&self) -> usize {
@@ -43,7 +47,11 @@ impl Recording {
     /// The frames of each epoch, in file order.
     pub fn epochs(&self) -> impl Iterator<Item = &[Frame]> {
         self.epoch_starts.iter().enumerate().map(|(ix, &start)| {
-            let end = self.epoch_starts.get(ix + 1).copied().unwrap_or(self.frames.len());
+            let end = self
+                .epoch_starts
+                .get(ix + 1)
+                .copied()
+                .unwrap_or(self.frames.len());
             &self.frames[start..end]
         })
     }
@@ -101,7 +109,11 @@ mod tests {
         assert_eq!(state.satellites[12].label(), "J1");
         assert_eq!(state.satellites[12].elevation_deg, None);
 
-        let pvt_stats = state.messages.iter().find(|m| m.key == MessageKey::NAV_PVT).unwrap();
+        let pvt_stats = state
+            .messages
+            .iter()
+            .find(|m| m.key == MessageKey::NAV_PVT)
+            .unwrap();
         assert_eq!(pvt_stats.count, 346);
     }
 }

@@ -22,7 +22,13 @@ impl Render for Workspace {
                     .border_b_1()
                     .border_color(theme.border)
                     .child(div().font_weight(FontWeight::SEMIBOLD).child("GNSS Viewer"))
-                    .child(Button::new("connect").small().primary().label("Connect").disabled(true)),
+                    .child(
+                        Button::new("connect")
+                            .small()
+                            .primary()
+                            .label("Connect")
+                            .disabled(true),
+                    ),
             )
             .child(
                 div()

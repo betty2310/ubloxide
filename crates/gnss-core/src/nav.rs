@@ -74,7 +74,14 @@ impl NavPvt {
         let flags = p[21];
         Some(Self {
             itow_ms: u32_at(p, 0),
-            utc: (u16::from_le_bytes([p[4], p[5]]), p[6], p[7], p[8], p[9], p[10]),
+            utc: (
+                u16::from_le_bytes([p[4], p[5]]),
+                p[6],
+                p[7],
+                p[8],
+                p[9],
+                p[10],
+            ),
             fix_type: FixType::from_byte(p[20]),
             gnss_fix_ok: flags & 0x01 != 0,
             carrier: match (flags >> 6) & 0x03 {
@@ -163,7 +170,9 @@ impl SatInfo {
             return None;
         }
         let sats = p[HEADER..HEADER + count * BLOCK]
-            .chunks_exact(BLOCK)
+            .as_chunks::<BLOCK>()
+            .0
+            .iter()
             .map(|b| {
                 let elevation = b[3] as i8;
                 Self {
