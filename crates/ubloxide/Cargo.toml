@@ -7,4 +7,9 @@ license.workspace = true
 repository.workspace = true
 
 [dependencies]
+gnss-core.workspace = true
+gnss-link.workspace = true
 gpui-kit.workspace = true
+async-channel.workspace = true
+serde_json.workspace = true
+sysinfo.workspace = true

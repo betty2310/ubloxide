@@ -1,0 +1,11 @@
+[package]
+name = "gnss-link"
+description = "Receiver sources, the recorder, and the receiver thread, with no UI code"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+gnss-core.workspace = true
+serialport.workspace = true

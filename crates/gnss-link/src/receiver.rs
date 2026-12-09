@@ -1,0 +1,353 @@
+//! The thread of one receiver, and the handle the UI keeps for it.
+//!
+//! The thread owns the source, the recorder, the framer, and the state. The
+//! UI never waits for it and it never waits for the UI:
+//!
+//! - The thread puts a copy of the state, a [`Snapshot`], into one slot at
+//!   most 20 times per second. A new snapshot replaces the old one, so a
+//!   slow UI skips snapshots and no queue can grow.
+//! - After each snapshot the thread calls `on_snapshot`. The UI uses it to
+//!   wake up and read the slot.
+//! - The UI sends [`Command`]s through a channel. The thread reads them
+//!   between two reads of the source, which is at most 20 ms later.
+
+use std::path::{Path, PathBuf};
+use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
+use std::sync::{Arc, Mutex, PoisonError};
+use std::thread::{self, JoinHandle};
+use std::time::{Duration, Instant};
+
+use gnss_core::frame::{Frame, FrameReader};
+use gnss_core::msg;
+use gnss_core::state::{FrameCx, ReceiverState};
+use gnss_core::time::StreamTime;
+
+use crate::recorder::Recorder;
+use crate::source::{self, ByteSource, Chunk, ReplayCommand, ReplayStatus, SourceSpec};
+use crate::task::{LinkIo, LinkTask, TaskReport, TaskRunner};
+
+/// The least time between two snapshots: 20 per second. The views cannot
+/// show more, and each snapshot copies the state.
+pub const SNAPSHOT_INTERVAL: Duration = Duration::from_millis(50);
+
+/// A USB receiver with all messages on sends about 20 KB/s, so one read
+/// almost never fills this.
+const READ_BUFFER_LEN: usize = 16 * 1024;
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct ReceiverConfig {
+    pub source: SourceSpec,
+    /// Record from the first byte into this file.
+    pub record_to: Option<PathBuf>,
+    pub snapshot_interval: Duration,
+}
+
+impl ReceiverConfig {
+    pub fn new(source: SourceSpec) -> Self {
+        Self {
+            source,
+            record_to: None,
+            snapshot_interval: SNAPSHOT_INTERVAL,
+        }
+    }
+}
+
+/// What the UI asks the receiver thread to do.
+pub enum Command {
+    /// Record into this file. Ignored while a recording runs.
+    StartRecording(PathBuf),
+    StopRecording,
+    /// Send these bytes to the receiver, such as one UBX frame.
+    Send(Vec<u8>),
+    /// Run a dialogue with the receiver. Tasks run one after the other.
+    Run(Box<dyn LinkTask>),
+    /// Control a file replay. Ignored for a live source.
+    Replay(ReplayCommand),
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub enum LinkState {
+    #[default]
+    Connecting,
+    Open,
+    /// A file replay reached the end of the file.
+    Ended,
+    /// The source did not open, or a read failed. The thread has stopped.
+    Failed(String),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RecordingStatus {
+    pub path: PathBuf,
+    /// Bytes in the `.ubx` file.
+    pub bytes: u64,
+}
+
+/// The state of the connection, as opposed to the state of the receiver.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct LinkStatus {
+    pub state: LinkState,
+    pub recording: Option<RecordingStatus>,
+    /// Why the recording did not start or why it stopped.
+    pub recording_error: Option<String>,
+    /// Set for a file replay.
+    pub replay: Option<ReplayStatus>,
+    /// The newest task and how far it is.
+    pub task: Option<TaskReport>,
+    /// Why the newest [`Command::Send`] failed.
+    pub send_error: Option<String>,
+}
+
+/// A copy of everything the UI shows for one receiver.
+#[derive(Clone, Debug, Default)]
+pub struct Snapshot {
+    /// Counts the snapshots of this receiver, from 1.
+    pub seq: u64,
+    pub state: ReceiverState,
+    pub link: LinkStatus,
+}
+
+type Slot = Arc<Mutex<Arc<Snapshot>>>;
+
+/// The UI's side of one receiver thread. Drop it to stop the thread.
+pub struct ReceiverHandle {
+    source: SourceSpec,
+    latest: Slot,
+    commands: Sender<Command>,
+    thread: JoinHandle<()>,
+}
+
+impl ReceiverHandle {
+    /// Starts the thread. It calls `on_snapshot` after each new snapshot,
+    /// from the receiver thread, so the callback must return at once.
+    pub fn spawn(config: ReceiverConfig, on_snapshot: impl Fn() + Send + 'static) -> Self {
+        let source = config.source.clone();
+        let latest = Slot::default();
+        let (commands, command_queue) = mpsc::channel();
+        let worker = Worker {
+            config,
+            commands: command_queue,
+            latest: latest.clone(),
+            on_snapshot: Box::new(on_snapshot),
+            state: ReceiverState::default(),
+            reader: FrameReader::default(),
+            recorder: None,
+            tasks: TaskRunner::default(),
+            link: LinkStatus::default(),
+            seq: 0,
+        };
+        let thread = thread::Builder::new()
+            .name(format!("receiver {}", source.label()))
+            .spawn(move || worker.run())
+            .expect("the system can start a thread");
+        Self {
+            source,
+            latest,
+            commands,
+            thread,
+        }
+    }
+
+    pub fn source(&self) -> &SourceSpec {
+        &self.source
+    }
+
+    /// The newest snapshot. This only copies a pointer.
+    pub fn snapshot(&self) -> Arc<Snapshot> {
+        self.latest
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+
+    pub fn send(&self, command: Command) {
+        // The thread is gone after a failure. The snapshot says why.
+        let _ = self.commands.send(command);
+    }
+
+    /// Stops the thread and waits until it closed the source and the
+    /// recording. Dropping the handle also stops it, but does not wait.
+    pub fn close(self) {
+        drop(self.commands);
+        let _ = self.thread.join();
+    }
+}
+
+struct Worker {
+    config: ReceiverConfig,
+    commands: Receiver<Command>,
+    latest: Slot,
+    on_snapshot: Box<dyn Fn() + Send>,
+    state: ReceiverState,
+    reader: FrameReader,
+    recorder: Option<Recorder>,
+    tasks: TaskRunner,
+    link: LinkStatus,
+    seq: u64,
+}
+
+struct SourceIo<'a>(&'a mut dyn ByteSource);
+
+impl LinkIo for SourceIo<'_> {
+    fn send(&mut self, bytes: &[u8]) -> std::io::Result<()> {
+        self.0.write(bytes)
+    }
+}
+
+impl Worker {
+    fn run(mut self) {
+        self.publish(None);
+        let mut source = match source::open(&self.config.source) {
+            Ok(source) => source,
+            Err(error) => {
+                self.link.state = LinkState::Failed(error.to_string());
+                self.publish(None);
+                return;
+            }
+        };
+        self.link.state = LinkState::Open;
+        if let Some(path) = self.config.record_to.take() {
+            self.start_recording(&path);
+        }
+
+        let mut buf = vec![0; READ_BUFFER_LEN];
+        let mut last_time = StreamTime::ZERO;
+        let mut last_publish: Option<Instant> = None;
+        let mut dirty = true;
+        loop {
+            loop {
+                match self.commands.try_recv() {
+                    Ok(command) => {
+                        self.handle(command, source.as_mut());
+                        dirty = true;
+                    }
+                    Err(TryRecvError::Empty) => break,
+                    // The handle is gone.
+                    Err(TryRecvError::Disconnected) => return,
+                }
+            }
+
+            match source.read(&mut buf) {
+                Ok(Chunk::Data { len, time }) => {
+                    let bytes = &buf[..len];
+                    // The recorder gets the bytes first. Nothing below can
+                    // lose them.
+                    self.record(bytes, time);
+                    let mut io = SourceIo(source.as_mut());
+                    self.reader.push(bytes, |frame| {
+                        apply_frame(&mut self.state, &mut self.tasks, &mut io, time, &frame);
+                    });
+                    self.state.health.note_chunk(len, self.reader.stats);
+                    last_time = time;
+                    dirty = true;
+                }
+                Ok(Chunk::Idle) => {}
+                Ok(Chunk::Restart) => {
+                    self.state = ReceiverState::default();
+                    self.reader = FrameReader::default();
+                    self.link.state = LinkState::Open;
+                    dirty = true;
+                }
+                Ok(Chunk::End) => {
+                    let mut io = SourceIo(source.as_mut());
+                    self.reader.finish(|frame| {
+                        apply_frame(&mut self.state, &mut self.tasks, &mut io, last_time, &frame);
+                    });
+                    self.state.health.note_chunk(0, self.reader.stats);
+                    self.link.state = LinkState::Ended;
+                    last_publish = None;
+                    dirty = true;
+                }
+                Err(error) => {
+                    self.link.state = LinkState::Failed(error.to_string());
+                    self.publish(source.replay().map(|replay| replay.status()));
+                    return;
+                }
+            }
+
+            dirty |= self.tasks.on_tick(&mut SourceIo(source.as_mut()));
+            let interval = self.config.snapshot_interval;
+            if dirty && last_publish.is_none_or(|at| at.elapsed() >= interval) {
+                self.publish(source.replay().map(|replay| replay.status()));
+                last_publish = Some(Instant::now());
+                dirty = false;
+            }
+        }
+    }
+
+    fn handle(&mut self, command: Command, source: &mut dyn ByteSource) {
+        match command {
+            Command::StartRecording(path) => self.start_recording(&path),
+            Command::StopRecording => self.recorder = None,
+            Command::Send(bytes) => {
+                self.link.send_error = source.write(&bytes).err().map(|error| error.to_string());
+            }
+            Command::Run(task) => self.tasks.push(task, &mut SourceIo(source)),
+            Command::Replay(command) => {
+                if let Some(replay) = source.replay() {
+                    replay.control(command);
+                }
+            }
+        }
+    }
+
+    fn start_recording(&mut self, path: &Path) {
+        if self.recorder.is_some() {
+            return;
+        }
+        match Recorder::create(path) {
+            Ok(recorder) => {
+                self.recorder = Some(recorder);
+                self.link.recording_error = None;
+            }
+            Err(error) => {
+                self.link.recording_error =
+                    Some(format!("Cannot record to {}: {error}", path.display()));
+            }
+        }
+    }
+
+    fn record(&mut self, bytes: &[u8], time: StreamTime) {
+        let Some(recorder) = &mut self.recorder else {
+            return;
+        };
+        if let Err(error) = recorder.write(bytes, time) {
+            self.link.recording_error = Some(format!("The recording stopped: {error}"));
+            self.recorder = None;
+        }
+    }
+
+    fn publish(&mut self, replay: Option<ReplayStatus>) {
+        self.seq += 1;
+        self.link.replay = replay;
+        self.link.task = self.tasks.report.clone();
+        self.link.recording = self.recorder.as_ref().map(|recorder| RecordingStatus {
+            path: recorder.path().to_owned(),
+            bytes: recorder.written(),
+        });
+        let snapshot = Snapshot {
+            seq: self.seq,
+            state: self.state.clone(),
+            link: self.link.clone(),
+        };
+        *self.latest.lock().unwrap_or_else(PoisonError::into_inner) = Arc::new(snapshot);
+        (self.on_snapshot)();
+    }
+}
+
+fn apply_frame(
+    state: &mut ReceiverState,
+    tasks: &mut TaskRunner,
+    io: &mut dyn LinkIo,
+    time: StreamTime,
+    frame: &Frame,
+) {
+    let msg = msg::decode(frame);
+    let cx = FrameCx {
+        time,
+        frame,
+        msg: &msg,
+    };
+    state.apply(&cx);
+    tasks.on_frame(&cx, io);
+}
