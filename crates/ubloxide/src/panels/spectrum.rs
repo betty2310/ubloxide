@@ -627,10 +627,13 @@ fn paint_waterfall(
     colors
         .label("now")
         .paint(point(x, area.top() + half_line), Anchor::Right, window, cx);
-    let oldest_y = (area.top() + filled - half_line).max(area.top() + half_line * 3.);
-    colors
-        .label(format!("-{age_s:.0} s"))
-        .paint(point(x, oldest_y), Anchor::Right, window, cx);
+    // One spectrum has no age: its row is "now".
+    if age_s >= 0.5 {
+        let oldest_y = (area.top() + filled - half_line).max(area.top() + half_line * 3.);
+        colors
+            .label(format!("-{age_s:.0} s"))
+            .paint(point(x, oldest_y), Anchor::Right, window, cx);
+    }
     window.paint_quad(outline(area, colors.axis, BorderStyle::default()));
 }
 
