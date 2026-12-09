@@ -1,9 +1,11 @@
-//! What the bar above the tabs says about each receiver, so that a problem
-//! in a hidden tab is visible.
+//! What the shell shows about each receiver next to its name, so that a
+//! problem in a receiver that is not on screen stays visible.
 //!
-//! The security slice adds the jamming and spoofing state here.
+//! A JAM or SPOOF mark shows only when a detector indicates an attack, so
+//! the bar stays quiet in normal use.
 
 use gnss_core::msg::{CarrierSolution, NavPvt};
+use gnss_core::state::security::Level;
 use gnss_link::{LinkState, Snapshot};
 use gpui_kit::component::{ActiveTheme as _, h_flex};
 use gpui_kit::*;
@@ -14,8 +16,18 @@ pub struct Summary {
     pub fix: Option<&'static str>,
     pub has_fix: bool,
     pub recording: bool,
+    pub jamming: Level,
+    pub spoofing: Level,
     /// Why the link does not deliver data, when it does not.
     pub problem: Option<String>,
+}
+
+impl Summary {
+    /// True when jamming or spoofing is indicated. Cheap: the shell calls it
+    /// for each receiver to decide whether to list it in the status bar.
+    pub fn has_security_alert(&self) -> bool {
+        self.jamming.is_alert() || self.spoofing.is_alert()
+    }
 }
 
 pub fn summarize(snapshot: &Snapshot) -> Summary {
@@ -24,6 +36,8 @@ pub fn summarize(snapshot: &Snapshot) -> Summary {
         fix: pvt.map(fix_label),
         has_fix: pvt.is_some_and(|pvt| pvt.gnss_fix_ok),
         recording: snapshot.link.recording.is_some(),
+        jamming: snapshot.state.security.jamming,
+        spoofing: snapshot.state.security.spoofing,
         problem: match &snapshot.link.state {
             LinkState::Failed(why) => Some(why.clone()),
             LinkState::Connecting | LinkState::Open | LinkState::Ended => {
@@ -43,7 +57,35 @@ fn fix_label(pvt: &NavPvt) -> &'static str {
     }
 }
 
-/// The small marks after the name of a receiver tab.
+/// The theme color of a security level. Panels use the same colors.
+pub fn level_color(level: Level, cx: &App) -> Hsla {
+    let theme = cx.theme();
+    match level {
+        Level::Critical => theme.danger,
+        Level::Warning => theme.warning,
+        Level::Clear => theme.success,
+        Level::NoData | Level::Off | Level::Unknown => theme.muted_foreground,
+    }
+}
+
+/// "JAM" or "SPOOF" when that threat is indicated, else nothing.
+fn alert_mark(name: &'static str, level: Level, cx: &App) -> Option<Div> {
+    level
+        .is_alert()
+        .then(|| div().text_color(level_color(level, cx)).child(name))
+}
+
+/// Only the JAM and SPOOF marks. Empty when neither threat is indicated.
+pub fn security_marks(summary: &Summary, cx: &App) -> impl IntoElement + use<> {
+    h_flex()
+        .gap_2()
+        .text_xs()
+        .children(alert_mark("JAM", summary.jamming, cx))
+        .children(alert_mark("SPOOF", summary.spoofing, cx))
+}
+
+/// The small marks after the name of a receiver: fix, JAM, SPOOF, REC, and
+/// a link problem.
 pub fn badges(summary: &Summary, cx: &App) -> impl IntoElement + use<> {
     let theme = cx.theme();
     let fix_color = if summary.has_fix {
@@ -59,6 +101,11 @@ pub fn badges(summary: &Summary, cx: &App) -> impl IntoElement + use<> {
             summary
                 .fix
                 .map(|fix| div().text_color(fix_color).child(fix)),
+        )
+        .children(
+            summary
+                .has_security_alert()
+                .then(|| security_marks(summary, cx)),
         )
         .children(
             summary
@@ -79,6 +126,7 @@ mod tests {
     // shadows `#[test]`.
     use super::{fix_label, summarize};
     use gnss_core::msg::{CarrierSolution, FixType, NavPvt};
+    use gnss_core::state::security::Level;
     use gnss_link::{LinkState, Snapshot};
 
     fn pvt(fix_type: FixType, gnss_fix_ok: bool, carrier: CarrierSolution) -> NavPvt {
@@ -116,5 +164,34 @@ mod tests {
             summarize(&snapshot).problem.as_deref(),
             Some("The port is busy.")
         );
+    }
+
+    #[test]
+    fn only_an_indicated_threat_is_a_security_alert() {
+        let mut snapshot = Snapshot::default();
+        let summary = summarize(&snapshot);
+        assert_eq!(
+            (summary.jamming, summary.spoofing),
+            (Level::NoData, Level::NoData)
+        );
+        assert!(!summary.has_security_alert());
+
+        for (level, alert) in [
+            (Level::Off, false),
+            (Level::Unknown, false),
+            (Level::Clear, false),
+            (Level::Warning, true),
+            (Level::Critical, true),
+        ] {
+            snapshot.state.security.spoofing = level;
+            assert_eq!(
+                summarize(&snapshot).has_security_alert(),
+                alert,
+                "{level:?}"
+            );
+        }
+        snapshot.state.security.spoofing = Level::Clear;
+        snapshot.state.security.jamming = Level::Warning;
+        assert!(summarize(&snapshot).has_security_alert());
     }
 }
