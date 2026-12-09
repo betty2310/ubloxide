@@ -139,8 +139,13 @@ impl IndexBuilder {
             self.epochs.insert(0, Epoch { offset: 0, time });
         }
         if let Some(times) = times {
+            // The computer's clock can step back during a recording, such
+            // as after a time sync. The replay and the charts need a clock
+            // that never goes back, so such epochs keep the latest time.
+            let mut latest = StreamTime(i64::MIN);
             for epoch in &mut self.epochs {
-                epoch.time = times.time_at(epoch.offset).unwrap_or(epoch.time);
+                latest = latest.max(times.time_at(epoch.offset).unwrap_or(epoch.time));
+                epoch.time = latest;
             }
         }
         ReplayIndex {
@@ -224,6 +229,40 @@ mod tests {
             .find(|epoch| epoch.offset >= 100_000)
             .unwrap();
         assert_eq!(first_late.time, StreamTime(1_796_000_100_000));
+    }
+
+    #[test]
+    fn epoch_times_never_go_back_when_the_recording_clock_did() {
+        // The computer's clock stepped back 5 s after 100 000 bytes. It was
+        // past the old time again after 200 000 bytes.
+        let start = 1_796_000_000_000i64;
+        let chunk_times = [
+            (0u64, start),
+            (50_000, start + 60_000),
+            (100_000, start + 55_000),
+            (200_000, start + 62_000),
+        ];
+        let mut file = MAGIC.to_vec();
+        for (offset, time) in chunk_times {
+            file.extend_from_slice(
+                &IndexEntry {
+                    time: StreamTime(time),
+                    offset,
+                }
+                .encode(),
+            );
+        }
+        let times = TimeIndex::decode(&file).unwrap();
+
+        let index = ReplayIndex::scan(RX2, Some(&times));
+        let time_at = |offset: u64| {
+            let epoch = index.epochs().iter().find(|epoch| epoch.offset >= offset);
+            epoch.unwrap().time.millis() - start
+        };
+        assert_eq!(time_at(50_000), 60_000);
+        assert_eq!(time_at(100_000), 60_000, "the step back is held");
+        assert_eq!(time_at(200_000), 62_000);
+        assert_eq!(index.end(), StreamTime(start + 62_000));
     }
 
     #[test]

@@ -229,6 +229,10 @@ impl Worker {
 
             match source.read(&mut buf) {
                 Ok(Chunk::Data { len, time }) => {
+                    // A live source reads the computer's clock, which can
+                    // step back. The stream clock must not: the time index
+                    // of the recording and the charts need rising times.
+                    let time = time.max(last_time);
                     let bytes = &buf[..len];
                     // The recorder gets the bytes first. Nothing below can
                     // lose them.
@@ -246,6 +250,7 @@ impl Worker {
                     self.state = ReceiverState::default();
                     self.reader = FrameReader::default();
                     self.link.state = LinkState::Open;
+                    last_time = StreamTime::ZERO;
                     dirty = true;
                 }
                 Ok(Chunk::End) => {
