@@ -35,6 +35,7 @@ use gnss_core::ubx::{self, MessageKey};
 
 use crate::receiver::{Command, LinkStatus};
 use crate::source::SourceSpec;
+use crate::source::serial::{self, PortKind};
 use crate::task::{LinkIo, LinkTask, TaskState};
 
 /// How long to wait for each answer of the receiver.
@@ -79,22 +80,35 @@ impl OutputBackup {
     }
 }
 
-/// The port that a source most likely uses. A USB-to-UART adapter
-/// (`ttyUSB`, `usbserial`, `SLAB`, `wchusbserial`) and a network bridge
-/// connect to UART1. All other serial ports are the receiver's own USB port,
-/// such as `cu.usbmodem11301`, `ttyACM0`, or `COM5`.
+/// The receiver port at the other end of a source. A network bridge
+/// connects to UART1. For a serial port, the USB vendor ID decides: the
+/// u-blox ID is the receiver's own USB port, and any other port is a UART,
+/// such as a USB-to-UART adapter (FTDI, CP210x, CH340) or a port of the
+/// computer. Only the vendor ID tells a `COM5` on Windows apart.
 pub fn port_for(source: &SourceSpec) -> Port {
     match source {
-        SourceSpec::Serial { port, .. } => {
+        SourceSpec::Serial { port, .. } => serial_port(port, serial::port_kind(port)),
+        SourceSpec::Tcp { .. } => Port::Uart1,
+        SourceSpec::File { .. } => Port::Usb,
+    }
+}
+
+/// `kind` is None for a port that is not in the list, such as a typed
+/// path. Then the name decides: an adapter (`ttyUSB`, `usbserial`, `SLAB`,
+/// `wchusbserial`) is UART1, and any other name is USB, such as
+/// `cu.usbmodem11301` or `ttyACM0`.
+fn serial_port(name: &str, kind: Option<PortKind>) -> Port {
+    match kind {
+        Some(PortKind::UbloxUsb) => Port::Usb,
+        Some(PortKind::UsbSerial | PortKind::Other) => Port::Uart1,
+        None => {
             let bridges = ["ttyUSB", "usbserial", "SLAB", "wchusbserial"];
-            if bridges.iter().any(|name| port.contains(name)) {
+            if bridges.iter().any(|bridge| name.contains(bridge)) {
                 Port::Uart1
             } else {
                 Port::Usb
             }
         }
-        SourceSpec::Tcp { .. } => Port::Uart1,
-        SourceSpec::File { .. } => Port::Usb,
     }
 }
 
@@ -528,5 +542,26 @@ impl LinkTask for RestoreMessages {
     fn on_tick(&mut self, since_start: Duration, _io: &mut dyn LinkIo) -> TaskState {
         self.now = since_start;
         timed_out(since_start, self.writer.sent_at, "CFG-VALSET")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_usb_to_uart_adapter_is_uart1_whatever_its_name() {
+        // Windows gives no hint in the name: the vendor ID decides.
+        assert_eq!(serial_port("COM7", Some(PortKind::UsbSerial)), Port::Uart1);
+        assert_eq!(serial_port("COM5", Some(PortKind::UbloxUsb)), Port::Usb);
+        assert_eq!(serial_port("COM1", Some(PortKind::Other)), Port::Uart1);
+        // The list knows better than the name.
+        assert_eq!(
+            serial_port("/dev/cu.usbmodem1", Some(PortKind::UsbSerial)),
+            Port::Uart1
+        );
+        // Not in the list: the name decides.
+        assert_eq!(serial_port("/dev/ttyUSB0", None), Port::Uart1);
+        assert_eq!(serial_port("/dev/ttyACM0", None), Port::Usb);
     }
 }
