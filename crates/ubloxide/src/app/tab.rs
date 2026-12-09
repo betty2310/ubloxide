@@ -54,7 +54,7 @@ impl ReceiverTab {
         if let Some(module) = receiver.state().device.module() {
             parts.push(module.to_owned());
         }
-        if let Some(task) = &link.task {
+        for task in &link.tasks {
             parts.push(match &task.state {
                 TaskState::Running => format!("{}: in work", task.name),
                 TaskState::Done => format!("{}: done", task.name),

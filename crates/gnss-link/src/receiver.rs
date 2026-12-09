@@ -95,6 +95,9 @@ pub struct LinkStatus {
     pub replay: Option<ReplayStatus>,
     /// The newest task and how far it is.
     pub task: Option<TaskReport>,
+    /// The newest report of each task, oldest first, so that a task that
+    /// starts does not hide how the one before it ended.
+    pub tasks: Vec<TaskReport>,
     /// Why the newest [`Command::Send`] failed.
     pub send_error: Option<String>,
 }
@@ -337,7 +340,8 @@ impl Worker {
     fn publish(&mut self, replay: Option<ReplayStatus>) {
         self.seq += 1;
         self.link.replay = replay;
-        self.link.task = self.tasks.report.clone();
+        self.link.task = self.tasks.reports.last().cloned();
+        self.link.tasks = self.tasks.reports.clone();
         self.link.recording = self.recorder.as_ref().map(|recorder| RecordingStatus {
             path: recorder.path().to_owned(),
             bytes: recorder.written(),
