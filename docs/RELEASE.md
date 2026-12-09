@@ -1,0 +1,76 @@
+# Release
+
+A tag such as `v0.2.0` starts `.github/workflows/release.yml`. It builds the
+app on macOS, Windows, and Linux, packs each build, and publishes a GitHub
+release with the packages, `SHA256SUMS.txt`, and notes. The notes come from
+`packaging/release-notes.md`, and GitHub adds the merged pull requests below
+them.
+
+## Cut a release
+
+1. Set the new version in `Cargo.toml` (`[workspace.package] version`), run
+   `cargo check` to update `Cargo.lock`, and merge that change to `main`.
+2. Tag the merge commit with the same version and a `v` in front, and push the
+   tag:
+
+   ```sh
+   git switch main && git pull
+   git tag v0.2.0
+   git push origin v0.2.0
+   ```
+
+3. In about 20 minutes, the release is on the Releases page.
+
+The workflow stops before it builds when the tag and `Cargo.toml` do not
+agree, and the build stops when `Cargo.lock` has the old version. To try
+again, delete the tag (`git push --delete origin v0.2.0`, then
+`git tag -d v0.2.0`), fix the version, and tag again. A version with a suffix,
+such as `0.2.0-rc.1`, becomes a pre-release.
+
+To build the packages without a release, start the Release workflow by hand
+on the Actions page. A pull request that changes `packaging/` or the workflow
+also runs it. The packages are then in the `release-dry-run` artifact of the
+run.
+
+## Packages
+
+| System | Package | Why |
+|---|---|---|
+| macOS | `ubloxide.app` in a `.dmg`, one universal binary for Apple Silicon and Intel | A Mac user drags the app from a disk image onto Applications. One file for both chips means no wrong download. macOS 11 or later. |
+| Windows | `ubloxide.exe` in a `.zip`, with the icon in the exe | The app is one file and keeps no state next to it, so it needs no installer. Unzip and run. |
+| Linux | `.tar.gz` with `bin/`, `share/applications/`, and `share/icons/` | One `tar -C ~/.local --strip-components=1` installs the app, its menu entry, and its icon. Built on Ubuntu 22.04, so it runs on glibc 2.35 and newer. |
+
+An AppImage is not built. It needs FUSE, which new Ubuntu releases do not
+install, and the app must still use the Vulkan driver of the system. Add one,
+or a `.deb`, when users ask for it.
+
+The icons in `packaging/icons/` come from `docs/design/app-icon.png`. After a
+change to the app icon, run `packaging/icons/make-icons.sh` on a Mac with
+ImageMagick and commit the results.
+
+## Security warnings and code signing
+
+The packages have no paid signature. They work, but on the first start:
+
+- **macOS** says that Apple cannot verify the app. The user clicks
+  **Open Anyway** in System Settings > Privacy & Security, or runs
+  `xattr -dr com.apple.quarantine /Applications/ubloxide.app`. The app has an
+  ad-hoc signature only, which Apple Silicon needs to run it.
+- **Windows** SmartScreen can say "Windows protected your PC". The user clicks
+  **More info**, then **Run anyway**.
+- **Linux** shows no warning.
+
+To remove the warnings:
+
+| Option | What it removes | What it needs |
+|---|---|---|
+| Apple Developer ID signing and notarization | The macOS warning | The Apple Developer Program (99 USD a year). A "Developer ID Application" certificate exported as a `.p12` with its password, and an App Store Connect API key (key ID, issuer ID, `.p8` file) for `notarytool`. These go into repository secrets. The workflow then signs with `codesign --options runtime --timestamp`, sends the `.dmg` to `xcrun notarytool submit --wait`, and runs `xcrun stapler staple`. |
+| OV code signing certificate | The SmartScreen warning, after signed releases get a reputation from downloads | A certificate from a CA such as Sectigo, SSL.com, or DigiCert (about 150 to 300 USD a year), sold worldwide. The key must live in a hardware token or the CA's cloud HSM, so the workflow uses the CA's cloud signing service (for example SSL.com eSigner) with its credentials in repository secrets. |
+| Azure Artifact Signing (formerly Trusted Signing) | The same as an OV certificate | A paid Azure subscription (9.99 USD a month). Microsoft verifies the identity, and today it accepts individuals only in the USA and Canada, and organizations only in some countries. Then `azure/artifact-signing-action` signs the exe in the workflow. |
+| SignPath Foundation | The same as an OV certificate | Free, but only for open-source projects. The repository must be public. |
+
+An EV certificate no longer skips the SmartScreen reputation step, so it does
+not help more than OV. No Windows option removes the warning on the first
+day; signing each release with the same identity removes it over time.
+
+Signing does not block a release. Add it when the warnings stop users.

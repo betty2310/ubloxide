@@ -7048,6 +7048,7 @@ name = "ubloxide"
 version = "0.1.0"
 dependencies = [
  "async-channel",
+ "embed-resource",
  "gnss-core",
  "gnss-link",
  "gpui-kit",
