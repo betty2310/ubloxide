@@ -1,5 +1,5 @@
 //! The replay timeline of a file tab. Owner: the replay slice. The shell
-//! owns its look: a bar that floats over the bottom of the panel.
+//! owns its look: a card in a strip below the panel.
 //!
 //! The bar has play, pause, speed, the previous and next event, and one lane
 //! for each file of the group. A lane is green where the receiver had a fix
@@ -341,22 +341,20 @@ impl Render for Timeline {
             )
             .children(link);
 
-        // The bar floats over the bottom of the panel, as a debugger's
-        // toolbar does, so the panel keeps its full height. Its parent must
-        // be `relative`.
+        // A card like a debugger's toolbar, in a strip below the panel. The
+        // strip takes the card's height, which grows with the lanes, so the
+        // card never hides the last rows of a panel.
         let (popover, shadow) = (theme.popover, theme.border);
         div()
-            .absolute()
-            .left_0()
-            .right_0()
-            .bottom_3()
+            .flex_shrink_0()
             .px_4()
+            .pt_1()
+            .pb_3()
             .flex()
             .justify_center()
             .child(
                 v_flex()
                     .id("replay-bar")
-                    .occlude()
                     .w_full()
                     .max_w(px(760.))
                     .gap_1()
