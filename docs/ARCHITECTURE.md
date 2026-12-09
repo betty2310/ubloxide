@@ -103,9 +103,11 @@ Paths are below `crates/`. `core` is `gnss-core/src`, `link` is
 
 `cargo xtask proof` builds the release app, replays run1 as 4 receivers, and
 writes `target/proof/<os>/report.md` with startup time, frame rate, memory,
-idle CPU, and a screenshot of each panel. It fails when a target for startup
-time, frame rate, or idle CPU is not met. Memory has no target for now; the
-report shows it.
+idle CPU, and a screenshot of each panel. It fails when a target is not met:
+startup in less than 1 s, 60 frames per second with 4 receivers, and at most
+10% of one core when idle. Startup time and frame rate are the targets that
+count for now. The idle limit is wide because GPUI on Windows wakes one thread
+at each display refresh. Memory has no target; the report shows it.
 The app measures itself in its normal window (`ubloxide --bench`). While it
 measures, each frame draws the whole window again, which is the worst case.
 The window must be the active window: GPUI limits other windows to 30 frames
