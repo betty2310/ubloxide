@@ -1,0 +1,8 @@
+[package]
+name = "gnss-viewer"
+description = "Viewer for u-blox ZED-F9P and ZED-F9K receivers"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+gpui-kit.workspace = true

@@ -1,0 +1,7 @@
+[package]
+name = "gnss-core"
+description = "UBX decoding and receiver state, with no UI code"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
