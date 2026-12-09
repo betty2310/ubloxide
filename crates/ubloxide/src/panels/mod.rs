@@ -127,11 +127,8 @@ impl PanelId {
                 .into(),
             Self::Console => cx.new(|cx| console::ConsolePanel::new(receiver, cx)).into(),
             Self::Health => cx.new(|cx| health::HealthPanel::new(receiver, cx)).into(),
-            // The message monitor slice replaces this with
-            // `messages::MessagesPanel::single(receiver, name.clone(), cx)`,
-            // a view of this one type. Until then the monitor opens.
-            Self::Message(_) => cx
-                .new(|cx| messages::MessagesPanel::new(receiver, cx))
+            Self::Message(name) => cx
+                .new(|cx| messages::MessagesPanel::single(receiver, name.clone(), cx))
                 .into(),
         }
     }

@@ -2,8 +2,6 @@
 //! of the receiver on screen. A click opens the item in a tab.
 
 use gnss_core::state::ReceiverState;
-use gnss_core::state::messages::MessageStats;
-use gnss_core::time::StreamTime;
 use gpui_kit::component::{ActiveTheme as _, Icon, IconName, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -13,8 +11,6 @@ use super::workspace::Workspace;
 use crate::panels::{Group, PanelId};
 
 pub const WIDTH: Pixels = px(232.);
-/// A message type with no frame in this time is shown as stopped.
-const STALE_S: f64 = 5.;
 
 pub fn render(tab: &Entity<ReceiverTab>, cx: &mut Context<Workspace>) -> impl IntoElement {
     let theme = cx.theme();
@@ -150,28 +146,23 @@ fn item(
 }
 
 /// Each message type that arrived, with its rate and whether it still
-/// arrives.
+/// arrives. The rate is the message monitor's rate over the last seconds,
+/// so a type that stops goes to 0 Hz.
 fn message_rows(state: &ReceiverState) -> Vec<(SharedString, (SharedString, bool))> {
-    let now = state.health.last_frame.unwrap_or_default();
     state
         .messages
-        .iter()
-        .map(|(name, stats)| {
-            let live = now.seconds_since(stats.last_seen) <= STALE_S;
-            let rate = match message_rate(stats, now) {
-                Some(hz) if live => format_rate(hz),
-                _ => "stopped".to_owned(),
+        .rows()
+        .into_iter()
+        .map(|row| {
+            let live = row.rate_hz > 0.;
+            let rate = if live {
+                format_rate(row.rate_hz)
+            } else {
+                "stopped".to_owned()
             };
-            (name.to_owned().into(), (rate.into(), live))
+            (SharedString::from(&row.name), (rate.into(), live))
         })
         .collect()
-}
-
-/// Frames per second since the first frame of this type. The message
-/// monitor slice replaces this with its rate over the last seconds.
-fn message_rate(stats: &MessageStats, _now: StreamTime) -> Option<f64> {
-    let span = stats.last_seen.seconds_since(stats.first_seen);
-    (stats.count > 1 && span > 0.).then(|| (stats.count - 1) as f64 / span)
 }
 
 fn format_rate(hz: f64) -> String {
