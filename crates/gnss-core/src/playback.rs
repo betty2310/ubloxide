@@ -1,9 +1,12 @@
-//! Where the epochs of a recorded `.ubx` file start, for replay.
+//! Where the epochs of a recorded `.ubx` file start, and the events in it,
+//! for replay.
 
 use std::ops::Range;
 
 use crate::frame::{Frame, FrameReader, FramerStats};
-use crate::state::ReceiverState;
+use crate::msg;
+use crate::state::events::{Event, EventDetector, EventKind};
+use crate::state::{FrameCx, ReceiverState};
 use crate::time::StreamTime;
 use crate::time_index::TimeIndex;
 use crate::ubx::MessageKey;
@@ -11,6 +14,19 @@ use crate::ubx::MessageKey;
 /// A longer step between two NAV-PVT is a jump of the receiver's time, not
 /// the time between two epochs.
 const MAX_EPOCH_STEP_MS: i64 = 10_000;
+/// A file with no navigation message is split into blocks of at least this
+/// many bytes, each starting at a frame.
+const BLOCK_LEN: u64 = 1024;
+/// The pace of such blocks when the file has no side file either: about
+/// 20 KB/s, the output of a USB receiver with all messages on.
+const BLOCK_STEP_MS: i64 = 50;
+
+/// The NAV messages whose payload starts with `iTOW`. Others, such as
+/// NAV-HPPOSLLH, NAV-ODO, and NAV-RELPOSNED, start with a version byte.
+const ITOW_FIRST: [u8; 22] = [
+    0x01, 0x02, 0x03, 0x04, 0x05, 0x07, 0x11, 0x12, 0x20, 0x21, 0x22, 0x23, 0x24, 0x25, 0x26, 0x27,
+    0x32, 0x34, 0x35, 0x36, 0x43, 0x61,
+];
 
 /// The start of one navigation epoch in a file.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -25,11 +41,19 @@ pub struct Epoch {
 /// next NAV-PVT. Bytes before the first NAV-PVT, such as the configuration
 /// dump at the start of a file, form their own first epoch.
 ///
+/// A file with no NAV-PVT, such as one with only NAV-SAT on, gets an epoch
+/// at each new `iTOW` of any NAV message. A file with no NAV message at all
+/// gets blocks of about 1 KB. Either way it plays at its own pace, not all
+/// at once.
+///
 /// The index holds 16 bytes for each epoch, not the frames, so a file of
 /// many hours stays small in memory.
 #[derive(Clone, Debug, Default)]
 pub struct ReplayIndex {
     epochs: Vec<Epoch>,
+    /// Fix changes and jamming and spoofing alerts of the whole file, at
+    /// the times the replay gives their frames.
+    markers: Vec<Event>,
     /// The file length in bytes.
     pub len: u64,
     pub ubx_frames: u64,
@@ -47,6 +71,10 @@ impl ReplayIndex {
 
     pub fn epochs(&self) -> &[Epoch] {
         &self.epochs
+    }
+
+    pub fn markers(&self) -> &[Event] {
+        &self.markers
     }
 
     /// The bytes of epoch `ix` in the file.
@@ -89,17 +117,54 @@ pub struct Checkpoint {
     pub framer: FramerStats,
 }
 
+/// Epoch starts with a time from the receiver's `iTOW`, in milliseconds
+/// since the first one.
+#[derive(Debug, Default)]
+struct Track {
+    epochs: Vec<Epoch>,
+    last_itow: Option<u32>,
+    /// The newest step between two epochs that was not a time jump.
+    usual_step_ms: i64,
+    elapsed_ms: i64,
+}
+
+impl Track {
+    fn note(&mut self, offset: u64, itow: u32) {
+        if let Some(last) = self.last_itow {
+            let step = i64::from(itow) - i64::from(last);
+            // The receiver's time jumps when it first gets the time from
+            // the satellites, at the end of a GPS week, and under a
+            // spoofing attack. The stream clock must not jump with it, so
+            // such an epoch counts as a usual one.
+            if (0..=MAX_EPOCH_STEP_MS).contains(&step) {
+                self.usual_step_ms = step;
+            }
+            self.elapsed_ms += self.usual_step_ms;
+        }
+        self.last_itow = Some(itow);
+        self.epochs.push(Epoch {
+            offset,
+            time: StreamTime(self.elapsed_ms),
+        });
+    }
+}
+
 /// Builds a [`ReplayIndex`] from a file read in chunks.
 #[derive(Debug, Default)]
 pub struct IndexBuilder {
     reader: FrameReader,
-    /// Epoch starts with the time from NAV-PVT `iTOW`, in milliseconds since
-    /// the first NAV-PVT.
-    epochs: Vec<Epoch>,
-    last_itow: Option<u32>,
-    /// The newest step between two NAV-PVT that was not a time jump.
-    usual_step_ms: i64,
-    elapsed_ms: i64,
+    /// One epoch for each NAV-PVT.
+    pvt: Track,
+    /// One epoch for each new `iTOW` of any NAV message, for a file with
+    /// no NAV-PVT.
+    nav: Track,
+    /// Frame starts at least [`BLOCK_LEN`] apart, for a file with no NAV
+    /// message.
+    blocks: Vec<u64>,
+    detector: EventDetector,
+    /// Events with the offset of their frame. Their time is known when the
+    /// epochs are.
+    events: Vec<(u64, EventKind)>,
     ubx_frames: u64,
     len: u64,
 }
@@ -113,6 +178,13 @@ impl IndexBuilder {
     }
 
     fn on_frame(&mut self, frame: &Frame) {
+        if self
+            .blocks
+            .last()
+            .is_none_or(|&last| frame.offset >= last + BLOCK_LEN)
+        {
+            self.blocks.push(frame.offset);
+        }
         let Some(key) = frame.ubx_key() else {
             return;
         };
@@ -121,23 +193,33 @@ impl IndexBuilder {
             .payload()
             .first_chunk()
             .map(|bytes| u32::from_le_bytes(*bytes));
-        if let (MessageKey::NAV_PVT, Some(itow)) = (key, itow) {
-            if let Some(last) = self.last_itow {
-                let step = i64::from(itow) - i64::from(last);
-                // The receiver's time jumps when it first gets the time
-                // from the satellites, at the end of a GPS week, and
-                // under a spoofing attack. The stream clock must not
-                // jump with it, so such an epoch counts as a usual one.
-                if (0..=MAX_EPOCH_STEP_MS).contains(&step) {
-                    self.usual_step_ms = step;
-                }
-                self.elapsed_ms += self.usual_step_ms;
+        if let (0x01, Some(itow)) = (key.class, itow) {
+            if key == MessageKey::NAV_PVT {
+                self.pvt.note(frame.offset, itow);
             }
-            self.last_itow = Some(itow);
-            self.epochs.push(Epoch {
-                offset: frame.offset,
-                time: StreamTime(self.elapsed_ms),
-            });
+            if ITOW_FIRST.contains(&key.id) && self.nav.last_itow != Some(itow) {
+                self.nav.note(frame.offset, itow);
+            }
+        }
+        // Decode only the few messages that make events, so the scan stays
+        // as fast as the framer.
+        if matches!(
+            key,
+            MessageKey::NAV_PVT
+                | MessageKey::NAV_STATUS
+                | MessageKey::SEC_SIG
+                | MessageKey::SEC_SIGLOG
+                | MessageKey::MON_RF
+        ) {
+            let msg = msg::decode(frame);
+            let cx = FrameCx {
+                time: StreamTime::ZERO,
+                frame,
+                msg: &msg,
+            };
+            let events = &mut self.events;
+            self.detector
+                .apply(&cx, |kind| events.push((frame.offset, kind)));
         }
     }
 
@@ -147,25 +229,48 @@ impl IndexBuilder {
         let mut reader = std::mem::take(&mut self.reader);
         reader.finish(|frame| self.on_frame(&frame));
         self.reader = reader;
-        if self.len > 0 && self.epochs.first().is_none_or(|first| first.offset > 0) {
-            let time = self
-                .epochs
-                .first()
-                .map_or(StreamTime::ZERO, |first| first.time);
-            self.epochs.insert(0, Epoch { offset: 0, time });
+        let mut epochs = if !self.pvt.epochs.is_empty() {
+            self.pvt.epochs
+        } else if !self.nav.epochs.is_empty() {
+            self.nav.epochs
+        } else {
+            (0..)
+                .zip(&self.blocks)
+                .map(|(ix, &offset)| Epoch {
+                    offset,
+                    time: StreamTime(ix * BLOCK_STEP_MS),
+                })
+                .collect()
+        };
+        if self.len > 0 && epochs.first().is_none_or(|first| first.offset > 0) {
+            let time = epochs.first().map_or(StreamTime::ZERO, |first| first.time);
+            epochs.insert(0, Epoch { offset: 0, time });
         }
         if let Some(times) = times {
             // The computer's clock can step back during a recording, such
             // as after a time sync. The replay and the charts need a clock
             // that never goes back, so such epochs keep the latest time.
             let mut latest = StreamTime(i64::MIN);
-            for epoch in &mut self.epochs {
+            for epoch in &mut epochs {
                 latest = latest.max(times.time_at(epoch.offset).unwrap_or(epoch.time));
                 epoch.time = latest;
             }
         }
+        // The replay gives each frame the time of the epoch that holds it.
+        let markers = self
+            .events
+            .iter()
+            .map(|&(offset, kind)| {
+                let after = epochs.partition_point(|epoch| epoch.offset <= offset);
+                Event {
+                    time: epochs[after.saturating_sub(1)].time,
+                    kind,
+                }
+            })
+            .collect();
         ReplayIndex {
-            epochs: self.epochs,
+            epochs,
+            markers,
             len: self.len,
             ubx_frames: self.ubx_frames,
             stats: self.reader.stats,
@@ -219,6 +324,133 @@ mod tests {
         assert_eq!(index.epoch_at(StreamTime(0)), 0);
         assert_eq!(index.epoch_at(StreamTime(1)), 2);
         assert_eq!(index.epoch_at(StreamTime(999_999)), 347);
+    }
+
+    /// The frames of rx2 that `keep` accepts, without the bytes between.
+    fn frames_of_rx2(keep: impl Fn(&Frame) -> bool) -> Vec<u8> {
+        let mut bytes = Vec::new();
+        let mut reader = FrameReader::default();
+        reader.push(RX2, |frame| {
+            if keep(&frame) {
+                bytes.extend_from_slice(&frame.bytes);
+            }
+        });
+        bytes
+    }
+
+    #[test]
+    fn a_file_with_no_nav_pvt_gets_an_epoch_for_each_itow_of_its_other_nav_messages() {
+        // NAV-HPPOSLLH starts with a version byte, not iTOW. One after each
+        // NAV-SAT must not make epochs of its own.
+        let mut no_pvt = Vec::new();
+        let mut reader = FrameReader::default();
+        reader.push(RX2, |frame| {
+            if frame.ubx_key() != Some(MessageKey::NAV_PVT) {
+                no_pvt.extend_from_slice(&frame.bytes);
+            }
+            if frame.ubx_key() == Some(MessageKey::new(0x01, 0x35)) {
+                let mut payload = vec![0u8; 36];
+                payload[..4].copy_from_slice(&[0, 0, 0, 1]); // version, reserved
+                payload[4..8].copy_from_slice(&frame.payload()[..4]); // iTOW
+                no_pvt.extend(crate::ubx::encode(MessageKey::new(0x01, 0x14), &payload));
+            }
+        });
+        let index = ReplayIndex::scan(&no_pvt, None);
+        // The Python decoder finds 346 iTOW values in NAV-SAT, NAV-SIG,
+        // NAV-CLOCK, and NAV-TIMEGPS, one each second, as in NAV-PVT. The
+        // frames before the first of them are their own epoch, as before.
+        assert_eq!(index.epochs().len(), 347);
+        assert_eq!(index.epochs()[0].time, index.epochs()[1].time);
+        assert_eq!(
+            (index.start(), index.end()),
+            (StreamTime(0), StreamTime(345_000))
+        );
+    }
+
+    #[test]
+    fn a_file_with_no_nav_message_plays_in_blocks_at_the_usb_rate_or_the_side_file_pace() {
+        let no_nav = frames_of_rx2(|frame| frame.ubx_key().is_none_or(|key| key.class != 0x01));
+        let index = ReplayIndex::scan(&no_nav, None);
+        let epochs = index.epochs();
+        assert!(epochs.len() > 50, "{} epochs", epochs.len());
+        // Each block holds at least 1 KB and starts 50 ms after the one
+        // before it.
+        assert!(
+            epochs
+                .windows(2)
+                .all(|pair| pair[1].offset - pair[0].offset >= 1024)
+        );
+        assert!(
+            epochs
+                .windows(2)
+                .all(|pair| pair[1].time.millis() - pair[0].time.millis() == 50)
+        );
+        assert!(index.byte_range(0).end - index.byte_range(0).start < 1024 + 8 * 1024);
+
+        // With a side file, the blocks take its times.
+        let start = 1_796_000_000_000i64;
+        let mut side = MAGIC.to_vec();
+        for (offset, time) in [(0u64, start), (50_000, start + 30_000)] {
+            side.extend_from_slice(
+                &IndexEntry {
+                    time: StreamTime(time),
+                    offset,
+                }
+                .encode(),
+            );
+        }
+        let times = TimeIndex::decode(&side).unwrap();
+        let index = ReplayIndex::scan(&no_nav, Some(&times));
+        assert_eq!(index.start(), StreamTime(start));
+        assert_eq!(index.end(), StreamTime(start + 30_000));
+    }
+
+    #[test]
+    fn marks_each_fix_change_of_the_whole_file_at_the_time_of_its_epoch() {
+        let index = ReplayIndex::scan(RX2, None);
+        // The fix changes the Python decoder finds in rx2, by NAV-PVT iTOW.
+        // The receiver's time does not jump between them, so the stream
+        // times step as the iTOW does.
+        let changes: [(u32, bool); 18] = [
+            (86442011, true),
+            (86479000, false),
+            (86483000, true),
+            (86489000, false),
+            (86501000, true),
+            (86535000, false),
+            (86537000, true),
+            (86543000, false),
+            (86544000, true),
+            (86546000, false),
+            (86547000, true),
+            (86549000, false),
+            (86550000, true),
+            (86557000, false),
+            (86558000, true),
+            (86575000, false),
+            (86576000, true),
+            (86721000, false),
+        ];
+        let markers = index.markers();
+        assert_eq!(markers.len(), changes.len());
+        for (marker, (_, gained)) in markers.iter().zip(changes) {
+            let kind = if gained {
+                EventKind::FixGained
+            } else {
+                EventKind::FixLost
+            };
+            assert_eq!(marker.kind, kind);
+        }
+        let first = (markers[0].time.millis(), changes[0].0);
+        for (marker, (itow, _)) in markers.iter().zip(changes) {
+            assert_eq!(
+                marker.time.millis() - first.0,
+                i64::from(itow - first.1),
+                "{marker:?}"
+            );
+        }
+        // The last change is 3 epochs before the end of the file.
+        assert_eq!(markers[17].time, StreamTime(342_000));
     }
 
     #[test]
