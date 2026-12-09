@@ -12,6 +12,9 @@ use std::io;
 use std::path::PathBuf;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use gnss_core::frame::FramerStats;
+use gnss_core::playback::Checkpoint;
+use gnss_core::state::ReceiverState;
 use gnss_core::time::StreamTime;
 
 /// How long a source waits for bytes before it returns [`Chunk::Idle`]. The
@@ -72,8 +75,9 @@ pub enum Chunk {
     Data { len: usize, time: StreamTime },
     /// No bytes came during [`READ_WAIT`].
     Idle,
-    /// A replay went back. The bytes that follow start a new stream, so the
-    /// receiver thread clears the state first.
+    /// A replay went back or jumped. The receiver thread takes the state of
+    /// [`Replay::take_checkpoint`], or clears the state when there is none,
+    /// and the bytes that follow continue from there.
     Restart,
     /// A file reached its end.
     End,
@@ -118,6 +122,16 @@ pub struct ReplayStatus {
 pub trait Replay {
     fn control(&mut self, command: ReplayCommand);
     fn status(&self) -> ReplayStatus;
+
+    /// Called after the frames of each [`Chunk::Data`] went into the state.
+    /// The replay can keep a copy as a checkpoint; a copy is cheap.
+    fn offer_state(&mut self, _state: &ReceiverState, _framer: FramerStats) {}
+
+    /// Called after [`Chunk::Restart`]: the checkpoint the bytes that follow
+    /// continue from. None starts from an empty state.
+    fn take_checkpoint(&mut self) -> Option<Checkpoint> {
+        None
+    }
 }
 
 pub fn open(spec: &SourceSpec) -> io::Result<Box<dyn ByteSource>> {

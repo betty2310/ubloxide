@@ -3,6 +3,7 @@
 use std::ops::Range;
 
 use crate::frame::{Frame, FrameReader, FramerStats};
+use crate::state::ReceiverState;
 use crate::time::StreamTime;
 use crate::time_index::TimeIndex;
 use crate::ubx::MessageKey;
@@ -71,6 +72,21 @@ impl ReplayIndex {
     pub fn epoch_at(&self, time: StreamTime) -> usize {
         self.epochs.partition_point(|epoch| epoch.time < time)
     }
+}
+
+/// The state of a replay at the start of an epoch. A seek back continues
+/// from the nearest checkpoint before its target instead of from the start
+/// of the file.
+#[derive(Clone, Debug)]
+pub struct Checkpoint {
+    /// The epoch to read next.
+    pub epoch: usize,
+    /// Where that epoch starts in the file. The framer starts there.
+    pub offset: u64,
+    /// The time of the last bytes before the checkpoint.
+    pub time: StreamTime,
+    pub state: ReceiverState,
+    pub framer: FramerStats,
 }
 
 /// Builds a [`ReplayIndex`] from a file read in chunks.
