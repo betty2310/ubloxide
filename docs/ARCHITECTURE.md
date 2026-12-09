@@ -1,0 +1,117 @@
+# Architecture
+
+Each receiver has one thread that runs the same pipeline for live data and
+for files. The UI reads a copy of the receiver's state at most 20 times per
+second. Each feature owns a small set of files, so features can be built at
+the same time.
+
+## Crates
+
+| Crate | What it holds | Depends on |
+|---|---|---|
+| `crates/gnss-core` | Framer, message decoders, the stores of each feature, replay index. No IO, no UI. | nothing |
+| `crates/gnss-link` | Sources (serial, TCP, file replay), recorder, the receiver thread, dialogues with a receiver. No UI. | `gnss-core`, `serialport` |
+| `crates/ubloxide` | The app. All GPUI code: window, tabs, panels, and the `--bench` mode. | both, `gpui-kit` |
+| `xtask` | `cargo xtask proof`: measures the app and captures each panel. | `serde_json` |
+
+## The pipeline of one receiver
+
+```text
+source            serial port, TCP socket, or file replay    gnss-link/src/source/
+  -> recorder     raw bytes go to disk first                 gnss-link/src/recorder.rs
+  -> framer       UBX, NMEA, RTCM frames with checksums      gnss-core/src/frame.rs
+  -> decoder      one typed Message for each frame           gnss-core/src/msg/
+  -> stores       what each feature shows                    gnss-core/src/state/
+  -> snapshot     a copy of all stores, 20 per second        gnss-link/src/receiver.rs
+  -> Receiver     GPUI entity, one cx.notify() per snapshot  ubloxide/src/app/receiver.rs
+  -> panels       read the snapshot when they draw           ubloxide/src/panels/
+```
+
+- **The recorder is first.** The thread writes each chunk to the `.ubx` file
+  before the framer sees it. The file has no buffer in the app. A side file
+  `<name>.ubx.idx` holds the computer time of each chunk, so replay can seek
+  and keep the recorded pace. The `.ubx` file stays plain.
+- **Live and file are the same.** A file source gives the thread the raw
+  bytes of one epoch when that epoch is due. All steps after the source do
+  not know which source it is.
+- **One clock.** `StreamTime` is the computer time of arrival (live) or the
+  time from the side file or the epoch count (file). It is not the
+  receiver's time, which jumps under an attack. run1 has such a jump of one
+  day.
+- **Dialogues run on the receiver thread.** A `LinkTask` sees each frame and
+  can send bytes, such as "poll MON-VER and wait for the answer". The UI
+  starts one with `Command::Run` and reads the result from the snapshot.
+
+## How the UI gets data at a high message rate
+
+The UI never gets one event for each message.
+
+1. The receiver thread applies all frames to its own state. No lock, no
+   channel for each frame.
+2. At most each 50 ms it copies the state into one slot (`Arc<Snapshot>`).
+   A new snapshot replaces the old one. A slow UI skips snapshots; no queue
+   can grow. Histories are `Ring`s of shared chunks, so a copy is cheap.
+3. It sends a wake signal on a channel that holds one item. Many snapshots
+   between two frames are one wake.
+4. The `Receiver` entity takes the newest snapshot and calls `cx.notify()`
+   once. GPUI draws the views that observe it in the next frame. Only the
+   panel on screen draws.
+
+The cost for the UI is fixed: at most 20 updates per second for each
+receiver, at any message rate.
+
+## How to add to a feature
+
+| To do this | Change this |
+|---|---|
+| Decode more fields of a message | The file of the message in `gnss-core/src/msg/`. Return the fields from `Describe::fields` so the message monitor shows them. |
+| Keep a value or a history for a view | The store of the feature in `gnss-core/src/state/`. A store must be cheap to copy: use `Ring` for a history and `Arc` for a large value. |
+| Show it | The panel in `ubloxide/src/panels/`. Read `receiver.read(cx).snapshot()` in `render`. |
+| Talk to the receiver | A `LinkTask` in `gnss-link/src/tasks/`. |
+| Add a source | A file in `gnss-link/src/source/` that implements `ByteSource`. |
+
+Each MVP message already has a decoder file, a `Message` variant, and a
+store. The shared files below then need no change.
+
+Shared files. Change them only in a small pull request of their own:
+`gnss-core/src/{lib,frame,ubx,ring,time}.rs`, `msg/mod.rs`, `msg/bytes.rs`,
+`state/mod.rs`, `gnss-link/src/{lib,receiver,task}.rs`, `source/mod.rs`,
+`source/tcp.rs`, `tasks/mod.rs`, `ubloxide/src/{main,cli}.rs`,
+`app/{mod,receiver}.rs`, `panels/mod.rs`, `widgets/{mod,layout,format}.rs`,
+`harness/`, and `xtask/`.
+
+## Feature slices
+
+Paths are below `crates/`. `core` is `gnss-core/src`, `link` is
+`gnss-link/src`, and `app` is `ubloxide/src`.
+
+| Slice | Owns | Needs first |
+|---|---|---|
+| 1. Connect | `link/source/serial.rs`, `link/tasks/identify.rs`, `core/msg/mon_ver.rs`, `core/state/device.rs`, `app/app/workspace.rs`, new `app/app/connect.rs` | nothing |
+| 2. Message setup | `link/tasks/msgout.rs`, `core/msg/cfg_val.rs`, `core/msg/ack.rs`, new `core/cfg_keys.rs`, `app/app/tab.rs` | nothing |
+| 3. Recorder and health | `link/recorder.rs`, `link/session.rs`, `core/state/health.rs`, `core/msg/mon_txbuf.rs`, `app/panels/health.rs` | nothing. The file header uses slice 1 and 2 when they are in. |
+| 4. Message monitor and console | `core/state/messages.rs`, `core/state/packets.rs`, `app/panels/messages.rs`, `app/panels/console.rs` | nothing |
+| 5. PVT | `core/msg/nav_pvt.rs`, `core/msg/nav_hpposllh.rs`, `core/state/pvt.rs`, `app/panels/pvt.rs` | nothing |
+| 6. Sky and signals | `core/msg/nav_sat.rs`, `core/msg/nav_sig.rs`, `core/msg/gnss.rs`, `core/state/sky.rs`, `core/state/signals.rs`, `app/panels/sky.rs`, `app/panels/signals.rs`, `app/widgets/polar.rs` | nothing |
+| 7. Security | `core/msg/sec_sig.rs`, `core/msg/sec_siglog.rs`, `core/msg/nav_status.rs`, `core/msg/mon_rf.rs`, `core/state/security.rs`, `app/panels/security.rs`, `app/app/overview.rs` | nothing |
+| 8. Spectrum | `core/msg/mon_span.rs`, `core/state/spectrum.rs`, `app/panels/spectrum.rs` | nothing |
+| 9. Time charts | `core/msg/nav_clock.rs`, `core/state/series.rs`, `app/panels/charts.rs`, new `app/widgets/chart.rs` | hAcc and clock: nothing. C/N0 lines: slice 6. AGC and jamming lines: slice 7. |
+| 10. Replay timeline | `link/source/file.rs`, `core/playback.rs`, `core/time_index.rs`, `core/state/events.rs`, `app/panels/timeline.rs`, new `app/app/sync.rs` | Fix markers: nothing. Jamming and spoofing markers: slice 7. |
+| 11. Final proof | `xtask/`, `app/harness/`, `.github/workflows/proof.yml` | all slices, and a recording with all messages on |
+
+## Proof
+
+`cargo xtask proof` builds the release app, replays run1 as 4 receivers, and
+writes `target/proof/<os>/report.md` with startup time, frame rate, memory,
+idle CPU, and a screenshot of each panel. It fails when a target for startup
+time, frame rate, or idle CPU is not met. Memory has no target for now; the
+report shows it.
+The app measures itself in its normal window (`ubloxide --bench`). While it
+measures, each frame draws the whole window again, which is the worst case.
+The window must be the active window: GPUI limits other windows to 30 frames
+per second, and the report says when that occurred.
+
+`.github/workflows/proof.yml` runs it on Linux, macOS, and Windows and keeps
+the reports. CI computers have no real GPU on Linux and Windows, so the frame
+rate there is a lower limit. Run the command on a field laptop for the real
+value.

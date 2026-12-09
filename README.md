@@ -36,8 +36,10 @@ monitors 3 to 4 receivers in one window, on any desktop OS.
 
 ## Status
 
-This is the base project. It opens one window and has no receiver features yet.
-The MVP plan:
+The architecture is in place, and each feature is a working stub. The app
+opens one tab for each receiver, replays `.ubx` files, has sources for serial
+ports and TCP sockets, and records raw bytes to disk before it parses them.
+The serial source is not tested with a receiver yet. `docs/ARCHITECTURE.md` says how the parts fit. The MVP plan:
 
 - **Record everything.** Connect over USB or UART, turn on all UBX and NMEA
   messages with one click, and write plain `.ubx` files that u-center and
@@ -52,9 +54,12 @@ The MVP plan:
 
 | Path | What it holds |
 |---|---|
-| `crates/ubloxide` | The app. GPUI code lives only here. |
-| `crates/gnss-core` | UBX framing, NAV-PVT and NAV-SAT decoding, receiver state, and splitting a `.ubx` file into epochs. No UI code, so `cargo test` runs without a window. |
-| `testdata/run1` | Three 5-minute ZED-F9P recordings (1 Hz, GPS L1) from `betty2310/aoa-direction`, used by the gnss-core tests. |
+| `crates/ubloxide` | The app. GPUI code lives only here: the window, one tab for each receiver, the panels, and the `--bench` mode. |
+| `crates/gnss-core` | The framer (UBX, NMEA, RTCM), the message decoders, the stores of each feature, and the replay index. No IO and no UI code, so `cargo test` runs without a window. |
+| `crates/gnss-link` | The sources (serial, TCP, file replay), the recorder, and the thread of each receiver. No UI code. |
+| `xtask` | `cargo xtask proof` measures startup time, frame rate, memory, and idle CPU with 4 replayed receivers and captures each panel. |
+| `docs/ARCHITECTURE.md` | How the parts fit, and which files each feature owns. |
+| `testdata/run1` | Three 5-minute ZED-F9P recordings (1 Hz, GPS L1) from `betty2310/aoa-direction`, used by the tests and the proof. |
 
 ## GPUI version
 
@@ -70,7 +75,20 @@ first `cargo` command.
 
 ```sh
 cargo run -p ubloxide
+cargo run -p ubloxide -- testdata/run1/*.ubx --speed 10 --loop
+cargo run -p ubloxide -- --help
 cargo test --workspace
+```
+
+`cargo xtask proof` measures the release app with 4 replayed receivers and
+writes `target/proof/<os>/report.md` with startup time, frame rate, memory,
+idle CPU, and a screenshot of each panel. Memory is measured but has no target
+for now. Keep the app window in front during
+the run: GPUI limits a window that is not active to 30 frames per second. On
+Linux without a display, run it below `xvfb-run` with a window manager:
+
+```sh
+xvfb-run -a -s "-screen 0 1280x800x24" bash -c 'openbox & sleep 1; WAYLAND_DISPLAY= cargo xtask proof'
 ```
 
 Platform needs:
