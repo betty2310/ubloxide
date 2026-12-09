@@ -1,4 +1,5 @@
-//! The replay timeline of a file tab. Owner: the replay slice.
+//! The replay timeline of a file tab. Owner: the replay slice. The shell
+//! owns its look: a bar that floats over the bottom of the panel.
 //!
 //! The bar has play, pause, speed, the previous and next event, and one lane
 //! for each file of the group. A lane is green where the receiver had a fix
@@ -17,7 +18,9 @@ use gnss_core::state::events::{Event, EventKind};
 use gnss_core::state::security::Level;
 use gnss_core::time::StreamTime;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::component::{ActiveTheme as _, Disableable as _, Sizable as _, h_flex, v_flex};
+use gpui_kit::component::{
+    ActiveTheme as _, Disableable as _, Icon, IconName, Sizable as _, h_flex, v_flex,
+};
 use gpui_kit::*;
 
 use super::redraw_on_snapshot;
@@ -218,34 +221,35 @@ impl Render for Timeline {
         let theme = cx.theme();
         let muted = theme.muted_foreground;
 
+        let icon_button = |id: &'static str, icon: Icon, tip: &'static str| {
+            Button::new(id).ghost().small().icon(icon).tooltip(tip)
+        };
         let play_pause = if replay.playing {
-            Button::new("pause")
-                .small()
-                .label("Pause")
+            icon_button("pause", IconName::Pause.into(), "Pause")
                 .on_click(cx.listener(|this, _, _, cx| this.send(GroupCommand::Pause, cx)))
         } else {
             Button::new("play")
                 .small()
                 .primary()
-                .label("Play")
+                .icon(IconName::Play)
+                .tooltip("Play")
                 .on_click(cx.listener(|this, _, _, cx| this.send(GroupCommand::Play, cx)))
         };
-        let to_start = Button::new("to-start")
-            .small()
-            .ghost()
-            .label("To start")
-            .on_click(cx.listener(move |this, _, _, cx| {
+        let to_start = icon_button("to-start", IconName::Undo2.into(), "To start").on_click(
+            cx.listener(move |this, _, _, cx| {
                 this.last_jump = None;
                 this.send(GroupCommand::Seek(start), cx)
-            }));
+            }),
+        );
         let jump = |id: &'static str,
-                    label: &'static str,
+                    icon: IconName,
+                    which: &'static str,
                     to: Option<(StreamTime, (Event, SharedString))>| {
-            let button = Button::new(id).small().ghost().label(label);
+            let button = Button::new(id).ghost().small().icon(icon);
             match to {
                 Some((time, (event, file))) => button
                     .tooltip(format!(
-                        "{} at {} in {file}",
+                        "{which} event: {} at {} in {file}",
                         event.kind.label(),
                         clock(time.seconds_since(start))
                     ))
@@ -253,19 +257,27 @@ impl Render for Timeline {
                         this.last_jump = Some(time);
                         this.send(GroupCommand::Seek(showing(time)), cx)
                     })),
-                None => button.disabled(true),
+                None => button
+                    .tooltip(format!("No {} event", which.to_lowercase()))
+                    .disabled(true),
             }
         };
         let reference = event_reference(in_lap, self.last_jump);
         let previous = jump(
             "previous-event",
-            "◀ Event",
+            IconName::ChevronLeft,
+            "Previous",
             previous_event(&events, reference),
         );
-        let next = jump("next-event", "Event ▶", next_event(&events, reference));
+        let next = jump(
+            "next-event",
+            IconName::ChevronRight,
+            "Next",
+            next_event(&events, reference),
+        );
         let speeds = SPEEDS.into_iter().enumerate().map(|(ix, speed)| {
             let button = Button::new(("speed", ix))
-                .small()
+                .xsmall()
                 .label(format!("{speed}×"));
             let button = if replay.speed == speed {
                 button.primary()
@@ -278,56 +290,88 @@ impl Render for Timeline {
         });
         let link = group.can_link.then(|| {
             let linked = group.linked;
-            let button = Button::new("link-files")
-                .small()
-                .tooltip("Play all open files in step");
+            let button = Button::new("link-files").small();
             let button = if linked {
-                button.primary().label("Linked")
+                button
+                    .primary()
+                    .label("Linked")
+                    .tooltip("Play each file on its own")
             } else {
-                button.ghost().label("Link files")
+                button
+                    .ghost()
+                    .label("Link files")
+                    .tooltip("Play all open files in step")
             };
             button.on_click(
                 cx.listener(move |this, _, _, cx| sync::set_linked(&this.receiver, !linked, cx)),
             )
         });
 
+        let border = theme.border;
+        let separator = || div().w(px(1.)).h(px(16.)).mx_1().bg(border);
         let controls = h_flex()
-            .gap_1()
-            .child(play_pause)
+            .gap_0p5()
             .child(to_start)
+            .child(play_pause)
             .child(previous)
             .child(next)
+            .child(separator())
             .children(speeds)
+            .child(separator())
             .child(
                 div()
-                    .flex_1()
-                    .text_color(muted)
+                    .px_1()
+                    .text_xs()
+                    .text_color(theme.foreground)
                     .font_family(theme.mono_font_family.clone())
                     .child(format!(
-                        "{} of {}",
+                        "{} / {}",
                         clock(in_lap.seconds_since(start)),
                         clock(length)
                     )),
             )
+            .child(div().flex_1())
             .child(chip("Fix", theme.success))
             .child(
                 div()
+                    .px_1()
                     .text_xs()
                     .text_color(muted)
                     .child("J jamming · S spoofing"),
             )
             .children(link);
 
-        let border = theme.border;
-        v_flex()
-            .gap_1()
-            .px_3()
-            .py_2()
-            .border_t_1()
-            .border_color(border)
-            .text_sm()
-            .child(controls)
-            .children(lanes_view(self, &group, fraction, cx))
+        // The bar floats over the bottom of the panel, as a debugger's
+        // toolbar does, so the panel keeps its full height. Its parent must
+        // be `relative`.
+        let (popover, shadow) = (theme.popover, theme.border);
+        div()
+            .absolute()
+            .left_0()
+            .right_0()
+            .bottom_3()
+            .px_4()
+            .flex()
+            .justify_center()
+            .child(
+                v_flex()
+                    .id("replay-bar")
+                    .occlude()
+                    .w_full()
+                    .max_w(px(760.))
+                    .gap_1()
+                    .px_2()
+                    .pt_1()
+                    .pb_2()
+                    .rounded_lg()
+                    .border_1()
+                    .border_color(shadow)
+                    .bg(popover)
+                    .shadow_lg()
+                    .text_sm()
+                    .child(controls)
+                    .children(lanes_view(self, &group, fraction, cx).map(|lanes| lanes.px_1())),
+            )
     }
 }
 
@@ -355,7 +399,8 @@ fn lanes_view(
     }
     let theme = cx.theme();
     let style = LaneStyle {
-        track: theme.muted,
+        // The bar is on a popover, where `muted` is too faint.
+        track: theme.border,
         fix: theme.success.opacity(0.55),
         warning: theme.warning,
         critical: theme.danger,
