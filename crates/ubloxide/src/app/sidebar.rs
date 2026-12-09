@@ -16,9 +16,7 @@ pub fn render(tab: &Entity<ReceiverTab>, cx: &mut Context<Workspace>) -> impl In
     let theme = cx.theme();
     let (bg, border, muted) = (theme.sidebar, theme.sidebar_border, theme.muted_foreground);
     let active = tab.read(cx).active_panel().cloned();
-    let receiver = tab.read(cx).receiver().read(cx);
-    let label = receiver.label();
-    let state = receiver.state().clone();
+    let state = tab.read(cx).receiver().read(cx).state().clone();
 
     let group = |title: &'static str, icon: IconName| {
         h_flex()
@@ -54,17 +52,6 @@ pub fn render(tab: &Entity<ReceiverTab>, cx: &mut Context<Workspace>) -> impl In
         .bg(bg)
         .border_r_1()
         .border_color(border)
-        .child(
-            h_flex()
-                .h(px(34.))
-                .flex_shrink_0()
-                .px_3()
-                .border_b_1()
-                .border_color(border)
-                .text_sm()
-                .text_color(muted)
-                .child(label),
-        )
         .child(
             v_flex()
                 .id("sidebar-items")

@@ -101,20 +101,23 @@ fn receiver_state(tab: &Entity<ReceiverTab>, cx: &App) -> Vec<AnyElement> {
     let summary = overview::summarize(receiver.snapshot());
     let mut parts = Vec::new();
 
-    let (dot, text) = match &link.state {
-        LinkState::Connecting => (theme.warning, "Connecting".to_owned()),
-        LinkState::Open if receiver.source().is_live() => (theme.success, "Live".to_owned()),
-        LinkState::Open => (theme.success, "Replay".to_owned()),
-        LinkState::Ended => (theme.muted_foreground, "End of file".to_owned()),
-        LinkState::Failed(why) => (theme.danger, format!("Failed: {why}")),
+    // The title bar shows Live or Replay, so an open link needs no words
+    // here.
+    let link_state = match &link.state {
+        LinkState::Connecting => Some((theme.warning, "Connecting".to_owned())),
+        LinkState::Open => None,
+        LinkState::Ended => Some((theme.muted_foreground, "End of file".to_owned())),
+        LinkState::Failed(why) => Some((theme.danger, format!("Failed: {why}"))),
     };
-    parts.push(
-        h_flex()
-            .gap_1p5()
-            .child(div().size(px(7.)).rounded_full().bg(dot))
-            .child(text)
-            .into_any_element(),
-    );
+    if let Some((dot, text)) = link_state {
+        parts.push(
+            h_flex()
+                .gap_1p5()
+                .child(div().size(px(7.)).rounded_full().bg(dot))
+                .child(text)
+                .into_any_element(),
+        );
+    }
     if let Some(module) = receiver.state().device.module() {
         parts.push(div().child(module.to_owned()).into_any_element());
     }
@@ -146,9 +149,6 @@ fn receiver_state(tab: &Entity<ReceiverTab>, cx: &App) -> Vec<AnyElement> {
                     .into_any_element(),
             );
         }
-    }
-    if summary.recording {
-        parts.push(chip("REC", theme.danger).into_any_element());
     }
     // The newest report of each task, so that a done task stays visible
     // while the next one runs.
