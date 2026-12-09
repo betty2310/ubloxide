@@ -10,10 +10,11 @@ use gpui_kit::component::{ActiveTheme as _, Icon, IconName, Sizable as _, h_flex
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
+use super::connect;
 use super::message_setup::ReceiverSetup;
 use super::receiver::Receiver;
 use super::tab::{OpenReceiver, OpenTab, color_mark};
-use super::workspace::{Workspace, mode_chip};
+use super::workspace::{Workspace, device_text, mode_chip};
 use crate::panels::{Group, PanelId};
 
 pub const WIDTH: Pixels = px(232.);
@@ -55,10 +56,11 @@ fn section(
     cx: &mut Context<Workspace>,
 ) -> AnyElement {
     let receiver = open.receiver().clone();
-    let (label, live, recording, state) = {
+    let (label, module, live, recording, state) = {
         let receiver = receiver.read(cx);
         (
             receiver.label(),
+            connect::module(receiver),
             receiver.source().is_live(),
             receiver.link().recording.is_some(),
             receiver.state().clone(),
@@ -105,6 +107,7 @@ fn section(
                 )
                 .child(color_mark(open.color(cx)))
                 .child(div().min_w_0().truncate().child(label))
+                .children(module.map(|module| device_text(module, cx).flex_shrink_0()))
                 .child(mode_chip(live, cx))
                 .when(recording, |row| {
                     row.child(div().size(px(7.)).flex_shrink_0().rounded_full().bg(red))

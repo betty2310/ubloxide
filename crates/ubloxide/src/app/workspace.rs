@@ -8,7 +8,7 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use gnss_link::session::{self, Session};
-use gnss_link::source::{self, serial};
+use gnss_link::source;
 use gnss_link::{ReceiverConfig, RecordingStatus, SourceSpec};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenu, PopupMenuItem};
@@ -19,6 +19,7 @@ use gpui_kit::component::{
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
+use super::connect;
 use super::message_setup::{AllMessagesOn, IdentifyReceiver, ReceiverSetup, RestoreMessages};
 use super::overview::{self, Summary};
 use super::receiver::Receiver;
@@ -33,8 +34,6 @@ use crate::theme::{self, palette};
 use crate::widgets::format::byte_count;
 use crate::widgets::layout::chip;
 
-/// USB ignores the baud rate. The connect slice finds it for a UART.
-const DEFAULT_BAUD: u32 = 115_200;
 const APP_ICON: &[u8] = include_bytes!("../../assets/app-icon-64.png");
 
 pub struct Workspace {
@@ -117,6 +116,9 @@ impl Workspace {
     /// a tab.
     fn add(&mut self, config: ReceiverConfig, cx: &mut Context<Self>) {
         let receiver = cx.new(|cx| Receiver::new(config, cx));
+        if receiver.read(cx).source().is_live() {
+            connect::identify(receiver.read(cx));
+        }
         // Only the newest receiver shows its items, so that the headers of
         // the others stay in sight.
         for open in &mut self.open {
@@ -244,36 +246,19 @@ impl Workspace {
         .detach();
     }
 
-    /// Opens every u-blox USB receiver that is not open yet.
-    fn connect_receivers(&mut self, cx: &mut Context<Self>) {
-        let open: Vec<SourceSpec> = self
+    /// Opens the connect dialog. Each receiver it connects gets a sidebar
+    /// section and a tab.
+    fn open_connect(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let open = self
             .receivers()
             .iter()
             .map(|receiver| receiver.read(cx).source().clone())
             .collect();
-        let found = match serial::list_ports() {
-            Ok(ports) => ports,
-            Err(error) => {
-                self.notice = Some(format!("Cannot list the serial ports: {error}").into());
-                return cx.notify();
-            }
+        let workspace = cx.entity().downgrade();
+        let on_connect = move |source, cx: &mut App| {
+            let _ = workspace.update(cx, |this, cx| this.add(ReceiverConfig::new(source), cx));
         };
-        let new: Vec<SourceSpec> = found
-            .into_iter()
-            .filter(|port| port.is_ublox)
-            .map(|port| SourceSpec::Serial {
-                port: port.name,
-                baud: DEFAULT_BAUD,
-            })
-            .filter(|source| !open.contains(source))
-            .collect();
-        self.notice = new
-            .is_empty()
-            .then(|| "No new u-blox USB receiver found.".into());
-        for source in new {
-            self.add(ReceiverConfig::new(source), cx);
-        }
-        cx.notify();
+        connect::open(open, on_connect, window, cx);
     }
 
     /// Starts or stops the recording of all live receivers. One session
@@ -334,13 +319,14 @@ impl Workspace {
     /// The button that names the receiver on screen and opens the list of
     /// receivers and the ways to add one.
     fn receiver_picker(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let receivers: Vec<(SharedString, Summary, bool)> = self
+        let receivers: Vec<(SharedString, Option<SharedString>, Summary, bool)> = self
             .receivers()
             .iter()
             .map(|receiver| {
                 let receiver = receiver.read(cx);
                 let summary = overview::summarize(receiver.snapshot());
-                (receiver.label(), summary, receiver.source().is_live())
+                let live = receiver.source().is_live();
+                (receiver.label(), connect::identity(receiver), summary, live)
             })
             .collect();
         let active = self.active;
@@ -350,7 +336,7 @@ impl Workspace {
 
         let button = Button::new("receiver-picker").ghost().small();
         let button = match receivers.get(active) {
-            Some((label, summary, live)) => {
+            Some((label, identity, summary, live)) => {
                 // The recording strip next to the picker shows REC.
                 let summary = Summary {
                     recording: false,
@@ -360,6 +346,7 @@ impl Workspace {
                     .children(color.map(tab::color_mark))
                     .child(dot(fix_color(&summary, cx)))
                     .child(label.clone())
+                    .children(identity.clone().map(|identity| device_text(identity, cx)))
                     .child(mode_chip(*live, cx))
                     .child(overview::badges(&summary, cx))
             }
@@ -380,8 +367,9 @@ impl Workspace {
                 }
             };
             let mut menu = menu.min_w(px(300.)).label("Receivers");
-            for (ix, (label, summary, live)) in receivers.iter().enumerate() {
-                let (label, summary, live) = (label.clone(), summary.clone(), *live);
+            for (ix, (label, identity, summary, live)) in receivers.iter().enumerate() {
+                let (label, identity) = (label.clone(), identity.clone());
+                let (summary, live) = (summary.clone(), *live);
                 let workspace = workspace.clone();
                 menu = menu.item(
                     PopupMenuItem::element(move |_, cx| {
@@ -389,6 +377,7 @@ impl Workspace {
                             .gap_2()
                             .child(dot(fix_color(&summary, cx)))
                             .child(label.clone())
+                            .children(identity.clone().map(|identity| device_text(identity, cx)))
                             .child(mode_chip(live, cx))
                             .child(overview::badges(&summary, cx))
                     })
@@ -403,10 +392,12 @@ impl Workspace {
             }
             menu = menu
                 .separator()
-                .item(
-                    PopupMenuItem::new("Connect USB receivers")
-                        .on_click(act(Self::connect_receivers)),
-                )
+                .item(PopupMenuItem::new("Connect receiver…").on_click({
+                    let workspace = workspace.clone();
+                    move |_, window, cx| {
+                        let _ = workspace.update(cx, |this, cx| this.open_connect(window, cx));
+                    }
+                }))
                 .item(PopupMenuItem::new("Open .ubx file…").on_click(act(Self::open_files)));
             // The actions of one receiver are in the menu of its sidebar
             // section.
@@ -455,6 +446,17 @@ fn change_settings(edit: impl FnOnce(&mut Settings), window: &mut Window, cx: &m
     // Without the file the choice holds until the app quits.
     let _ = settings.save();
     theme::apply(Some(window), cx);
+}
+
+/// The module and firmware after the name of a receiver, such as "ZED-F9P
+/// HPG 1.51". It gives way to the name when space is short.
+pub fn device_text(identity: SharedString, cx: &App) -> Div {
+    div()
+        .min_w_0()
+        .truncate()
+        .text_xs()
+        .text_color(cx.theme().muted_foreground)
+        .child(identity)
 }
 
 /// Says whether a receiver is a live port or the replay of a file.
@@ -657,7 +659,9 @@ impl Render for Workspace {
                         Button::new("connect")
                             .primary()
                             .label("Connect receiver")
-                            .on_click(cx.listener(|this, _, _, cx| this.connect_receivers(cx))),
+                            .on_click(
+                                cx.listener(|this, _, window, cx| this.open_connect(window, cx)),
+                            ),
                     )
                     .child(
                         Button::new("open-empty")

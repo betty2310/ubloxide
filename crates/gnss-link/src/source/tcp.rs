@@ -7,6 +7,11 @@ use std::time::Duration;
 use super::{ByteSource, Chunk, READ_WAIT, now};
 
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(3);
+/// A bridge that stops reading fills the socket buffer, and a write without
+/// a limit then blocks the receiver thread, and with it the recording, for
+/// good. A command is a few hundred bytes, so a healthy link never waits
+/// this long.
+const WRITE_TIMEOUT: Duration = Duration::from_secs(1);
 
 pub struct TcpSource {
     stream: TcpStream,
@@ -19,6 +24,7 @@ impl TcpSource {
             match TcpStream::connect_timeout(&address, CONNECT_TIMEOUT) {
                 Ok(stream) => {
                     stream.set_read_timeout(Some(READ_WAIT))?;
+                    stream.set_write_timeout(Some(WRITE_TIMEOUT))?;
                     stream.set_nodelay(true)?;
                     return Ok(Self { stream });
                 }
