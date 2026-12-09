@@ -29,7 +29,10 @@ The window is laid out as in Zed:
   newest receiver starts open.
 - **Tabs and main view** (`app/tab.rs`): one tab bar for all receivers. Each
   tab shows the receiver's color, the panel title, and the receiver name. Below
-  are the panel of the selected tab and the replay bar of its receiver.
+  is the panel of the selected tab. For a replay, the replay bar of its
+  receiver floats over the bottom of the panel, as a debugger's toolbar does.
+  Leave some room at the bottom of a panel, or let it scroll, so that the bar
+  does not hide its last line.
 - **Status bar** (`app/status_bar.rs`): the name, the link when it is not
   open, the fix, the satellites used, hAcc, and UTC of the receiver on screen,
   and the receivers off screen that have a problem.

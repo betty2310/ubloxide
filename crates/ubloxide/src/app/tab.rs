@@ -1,7 +1,7 @@
 //! The receivers open in the window and the tabs of their panels. All
 //! receivers share one tab bar: each tab shows one panel of one receiver,
-//! and names both. The replay bar below the panel is the one of the
-//! receiver of the selected tab.
+//! and names both. The replay bar that floats over the panel is the one of
+//! the receiver of the selected tab.
 
 use std::collections::HashMap;
 
@@ -170,6 +170,13 @@ pub fn render(
                 .children(tab_items)
                 .on_click(cx.listener(|this, ix: &usize, _, cx| this.select_tab(*ix, cx))),
         )
-        .child(div().flex_1().min_h_0().overflow_hidden().child(body))
-        .children(timeline)
+        .child(
+            div()
+                .relative()
+                .flex_1()
+                .min_h_0()
+                .overflow_hidden()
+                .child(body)
+                .children(timeline),
+        )
 }
