@@ -6,6 +6,4 @@ pub mod format;
 pub mod layout;
 pub mod paint;
 pub mod polar;
-// The sky slice calls it from its panel.
-#[allow(dead_code)]
 pub mod sky_plot;
