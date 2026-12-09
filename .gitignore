@@ -1,1 +1,12 @@
 /target
+
+# Recordings from the app. Only the files in testdata/ go into git.
+*.ubx
+!testdata/**/*.ubx
+
+# OS and editor files
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+*.swp

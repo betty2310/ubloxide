@@ -1,0 +1,5 @@
+# GPUI needs a recent stable Rust. Pin it so a new release cannot break CI
+# with new lints. Raise it together with gpui-kit.
+[toolchain]
+channel = "1.100"
+components = ["rustfmt", "clippy"]
