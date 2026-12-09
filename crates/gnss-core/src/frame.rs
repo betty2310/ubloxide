@@ -127,6 +127,12 @@ impl FrameReader {
         self.scan(false, on_frame);
     }
 
+    /// The bytes held for a frame that is not complete yet, or for a frame
+    /// start that may turn out to be no frame.
+    pub fn pending_len(&self) -> usize {
+        self.pending.len()
+    }
+
     /// Reads the frames behind a frame start that never got its rest. Call
     /// this when the stream ends.
     pub fn finish(&mut self, on_frame: impl FnMut(Frame)) {
