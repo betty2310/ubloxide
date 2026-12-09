@@ -2,21 +2,21 @@
 
 use std::collections::HashMap;
 
+use gnss_link::LinkState;
 use gnss_link::task::TaskState;
-use gnss_link::tasks::identify::Identify;
-use gnss_link::tasks::msgout::EnableAllMessages;
-use gnss_link::{Command, LinkState};
 use gpui_kit::component::button::Button;
 use gpui_kit::component::tab::{Tab, TabBar};
 use gpui_kit::component::{ActiveTheme as _, Sizable as _, h_flex, v_flex};
 use gpui_kit::*;
 
+use super::message_setup::{AllMessagesOn, IdentifyReceiver, ReceiverSetup, RestoreMessages};
 use super::receiver::Receiver;
 use crate::panels::timeline::Timeline;
 use crate::panels::{PanelId, redraw_on_snapshot};
 
 pub struct ReceiverTab {
     receiver: Entity<Receiver>,
+    setup: Entity<ReceiverSetup>,
     active: PanelId,
     /// A panel is built when it is first shown.
     panels: HashMap<PanelId, AnyView>,
@@ -29,6 +29,7 @@ impl ReceiverTab {
         Self {
             timeline: cx.new(|cx| Timeline::new(receiver.clone(), cx)),
             _redraw: redraw_on_snapshot(&receiver, cx),
+            setup: cx.new(|cx| ReceiverSetup::new(receiver.clone(), cx)),
             receiver,
             active: first,
             panels: HashMap::new(),
@@ -60,6 +61,7 @@ impl ReceiverTab {
                 TaskState::Failed(why) => format!("{}: {why}", task.name),
             });
         }
+        parts.extend(self.setup.read(cx).summary());
         parts.extend(link.recording_error.clone());
         parts.extend(link.send_error.clone());
         parts.join(" · ")
@@ -82,22 +84,39 @@ impl Render for ReceiverTab {
                 .small()
                 .label(label)
                 .on_click(cx.listener(move |this, _, _, cx| {
-                    let command = match id {
-                        "identify" => Command::Run(Box::new(Identify)),
-                        _ => Command::Run(Box::new(EnableAllMessages)),
-                    };
-                    this.receiver.read(cx).send(command);
+                    let setup = this.setup.read(cx);
+                    match id {
+                        "identify" => setup.identify(cx),
+                        "restore" => setup.restore(cx),
+                        _ => setup.all_messages_on(cx),
+                    }
                 }))
         };
+        let has_saved = self.setup.read(cx).has_saved();
         let live_buttons = is_live.then(|| {
             [
                 run("identify", "Identify", cx),
-                run("all-on", "All messages on", cx),
+                if has_saved {
+                    run("restore", "Restore messages", cx)
+                } else {
+                    run("all-on", "All messages on", cx)
+                },
             ]
         });
 
         v_flex()
             .size_full()
+            .on_action(
+                cx.listener(|this, _: &IdentifyReceiver, _, cx| this.setup.read(cx).identify(cx)),
+            )
+            .on_action(
+                cx.listener(|this, _: &AllMessagesOn, _, cx| {
+                    this.setup.read(cx).all_messages_on(cx)
+                }),
+            )
+            .on_action(
+                cx.listener(|this, _: &RestoreMessages, _, cx| this.setup.read(cx).restore(cx)),
+            )
             .child(
                 h_flex()
                     .gap_2()
