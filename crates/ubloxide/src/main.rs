@@ -21,7 +21,7 @@ impl Render for Workspace {
                     .items_center()
                     .border_b_1()
                     .border_color(theme.border)
-                    .child(div().font_weight(FontWeight::SEMIBOLD).child("GNSS Viewer"))
+                    .child(div().font_weight(FontWeight::SEMIBOLD).child("ubloxide"))
                     .child(
                         Button::new("connect")
                             .small()
@@ -53,7 +53,7 @@ fn main() {
                 WindowOptions {
                     window_bounds: Some(WindowBounds::Windowed(bounds)),
                     titlebar: Some(TitlebarOptions {
-                        title: Some("GNSS Viewer".into()),
+                        title: Some("ubloxide".into()),
                         ..Default::default()
                     }),
                     ..Default::default()
