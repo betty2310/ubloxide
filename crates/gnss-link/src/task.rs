@@ -46,7 +46,7 @@ pub trait LinkTask: Send {
     }
 }
 
-/// The newest task and how far it is.
+/// The report of one task: its name and how far it is.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TaskReport {
     pub name: &'static str,
@@ -65,7 +65,9 @@ fn guarded(call: impl FnOnce() -> TaskState) -> TaskState {
 pub(crate) struct TaskRunner {
     waiting: VecDeque<Box<dyn LinkTask>>,
     active: Option<(Box<dyn LinkTask>, Instant)>,
-    pub report: Option<TaskReport>,
+    /// The newest report of each task, oldest first. The next queued task
+    /// does not hide how the task before it ended.
+    pub reports: Vec<TaskReport>,
 }
 
 impl TaskRunner {
@@ -97,12 +99,14 @@ impl TaskRunner {
             return;
         }
         if let Some((task, _)) = self.active.take() {
-            self.report = Some(TaskReport {
-                name: task.name(),
-                state,
-            });
+            self.set_report(task.name(), state);
         }
         self.start_next(io);
+    }
+
+    fn set_report(&mut self, name: &'static str, state: TaskState) {
+        self.reports.retain(|report| report.name != name);
+        self.reports.push(TaskReport { name, state });
     }
 
     fn start_next(&mut self, io: &mut dyn LinkIo) {
@@ -111,13 +115,69 @@ impl TaskRunner {
                 return;
             };
             let state = guarded(|| task.start(io));
-            self.report = Some(TaskReport {
-                name: task.name(),
-                state: state.clone(),
-            });
+            self.set_report(task.name(), state.clone());
             if state == TaskState::Running {
                 self.active = Some((task, Instant::now()));
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    struct NoIo;
+
+    impl LinkIo for NoIo {
+        fn send(&mut self, _: &[u8]) -> io::Result<()> {
+            Ok(())
+        }
+    }
+
+    /// Runs until the first tick, then ends with `end`.
+    struct EndsAtTick(&'static str, TaskState);
+
+    impl LinkTask for EndsAtTick {
+        fn name(&self) -> &'static str {
+            self.0
+        }
+
+        fn start(&mut self, _: &mut dyn LinkIo) -> TaskState {
+            TaskState::Running
+        }
+
+        fn on_tick(&mut self, _: Duration, _: &mut dyn LinkIo) -> TaskState {
+            self.1.clone()
+        }
+    }
+
+    #[test]
+    fn the_next_task_keeps_the_report_of_the_task_before() {
+        let mut runner = TaskRunner::default();
+        let failed = TaskState::Failed("no answer".to_owned());
+        runner.push(Box::new(EndsAtTick("first", failed.clone())), &mut NoIo);
+        runner.push(Box::new(EndsAtTick("second", TaskState::Done)), &mut NoIo);
+        assert!(runner.on_tick(&mut NoIo));
+
+        let reports = |runner: &TaskRunner| {
+            runner
+                .reports
+                .iter()
+                .map(|report| (report.name, report.state.clone()))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            reports(&runner),
+            [("first", failed), ("second", TaskState::Running)]
+        );
+
+        // A new run of a task replaces its old report and becomes the newest.
+        runner.push(Box::new(EndsAtTick("first", TaskState::Done)), &mut NoIo);
+        assert!(runner.on_tick(&mut NoIo));
+        assert_eq!(
+            reports(&runner),
+            [("second", TaskState::Done), ("first", TaskState::Running)]
+        );
     }
 }

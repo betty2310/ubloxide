@@ -204,8 +204,8 @@ fn run_until(
 }
 
 fn task_ended(snapshot: &gnss_link::Snapshot, name: &str) -> Option<TaskState> {
-    let task = snapshot.link.task.as_ref()?;
-    (task.name == name && task.state != TaskState::Running).then(|| task.state.clone())
+    let task = snapshot.link.tasks.iter().find(|task| task.name == name)?;
+    (task.state != TaskState::Running).then(|| task.state.clone())
 }
 
 /// The keys that "all messages on" must set to 1: the UBX and NMEA outputs
