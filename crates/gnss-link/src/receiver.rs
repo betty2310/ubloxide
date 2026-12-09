@@ -328,9 +328,16 @@ impl Worker {
         let Some(recorder) = &mut self.recorder else {
             return;
         };
-        if let Err(error) = recorder.write(bytes, time) {
-            self.link.recording_error = Some(format!("The recording stopped: {error}"));
-            self.recorder = None;
+        match recorder.write(bytes, time) {
+            Ok(()) => {
+                if let Some(problem) = recorder.take_index_error() {
+                    self.link.recording_error = Some(problem);
+                }
+            }
+            Err(error) => {
+                self.link.recording_error = Some(format!("The recording stopped: {error}"));
+                self.recorder = None;
+            }
         }
     }
 
