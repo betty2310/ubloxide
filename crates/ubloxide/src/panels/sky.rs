@@ -44,8 +44,14 @@ impl Render for SkyPanel {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let snapshot = self.receiver.read(cx).snapshot().clone();
         let satellites = snapshot.state.sky.satellites.clone();
-        if satellites.is_empty() {
+        if !snapshot.state.sky.received {
             return panel_body().child(placeholder("No NAV-SAT message yet.", cx));
+        }
+        if satellites.is_empty() {
+            return panel_body().child(placeholder(
+                "The receiver reports no satellites: the newest NAV-SAT has 0 entries.",
+                cx,
+            ));
         }
         let theme = cx.theme();
         let colors = SkyColors {

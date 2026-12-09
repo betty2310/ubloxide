@@ -12,12 +12,16 @@ pub struct SignalStore {
     /// Shared, so that a snapshot copies one pointer. In the order of the
     /// message: by constellation, then satellite, then signal.
     pub signals: Arc<[SigInfo]>,
+    /// A NAV-SIG arrived. Its list can be empty, when the receiver tracks no
+    /// signal.
+    pub received: bool,
 }
 
 impl SignalStore {
     pub fn apply(&mut self, cx: &FrameCx) {
         if let Message::NavSig(sig) = cx.msg {
             self.signals = sig.signals.as_slice().into();
+            self.received = true;
         }
     }
 }
@@ -55,8 +59,14 @@ mod tests {
 
     #[test]
     fn keeps_the_signals_of_the_newest_nav_sig_of_a_recording() {
+        assert!(!SignalStore::default().received);
         let stores = stores_after_each_nav_sig();
         assert_eq!(stores.len(), 345);
+
+        // The first NAV-SIG, before the receiver tracks a signal, has no
+        // signal block. The store still records that it arrived.
+        assert!(stores[0].received);
+        assert!(stores[0].signals.is_empty());
 
         // The 200th NAV-SIG, during the 3D fix: 5 GPS L1 signals in use, and
         // 3 tracked L1 signals rejected with a residual near 380 m.
