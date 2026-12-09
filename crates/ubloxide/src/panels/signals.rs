@@ -12,6 +12,9 @@ use crate::widgets::layout::{heading, panel_body, placeholder};
 
 /// Bar length for each dB-Hz. 55 dB-Hz is a very strong signal.
 const PX_PER_DBHZ: f32 = 6.0;
+/// The end of the bar scale. A stronger signal, as a spoofer can send,
+/// fills the bar and does not draw over the text beside it.
+const MAX_DBHZ: u8 = 60;
 
 pub struct SignalsPanel {
     receiver: Entity<Receiver>,
@@ -60,18 +63,15 @@ impl Render for SignalsPanel {
                 .child(div().w(px(48.)).when(first, |cell| cell.child(sig.label())))
                 .child(div().w(px(64.)).text_color(muted).child(sig.signal_name()))
                 .child(
-                    div().w(px(60. * PX_PER_DBHZ)).child(
+                    div().w(px(f32::from(MAX_DBHZ) * PX_PER_DBHZ)).child(
                         div()
                             .h(px(10.))
-                            .w(px(f32::from(sig.cno_dbhz) * PX_PER_DBHZ))
+                            .w(px(f32::from(sig.cno_dbhz.min(MAX_DBHZ)) * PX_PER_DBHZ))
                             .bg(bar_color(sig)),
                     ),
                 )
                 .child(div().w(px(64.)).child(format!("{} dB-Hz", sig.cno_dbhz)))
-                .child(div().text_color(muted).child(match sig.used {
-                    true => format!("{}, used", sig.quality.text()),
-                    false => sig.quality.text().to_owned(),
-                }))
+                .child(div().text_color(muted).child(status(sig)))
         });
         panel_body().child(
             v_flex()
@@ -89,4 +89,20 @@ impl Render for SignalsPanel {
                 .children(rows),
         )
     }
+}
+
+/// The quality, the used flag, and the pseudorange residual of a locked
+/// signal. A large residual shows a signal that the receiver rejects.
+fn status(sig: &SigInfo) -> String {
+    let mut text = sig.quality.text().to_owned();
+    if sig.used {
+        text.push_str(", used");
+    }
+    if matches!(
+        sig.quality,
+        SignalQuality::CodeLocked | SignalQuality::CarrierLocked
+    ) {
+        text.push_str(&format!(", residual {:.1} m", sig.pr_residual_m));
+    }
+    text
 }
