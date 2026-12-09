@@ -9,6 +9,7 @@ pub mod receiver;
 pub mod recording;
 mod sidebar;
 mod status_bar;
+pub mod sync;
 mod tab;
 mod workspace;
 
