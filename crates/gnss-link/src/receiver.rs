@@ -312,7 +312,7 @@ impl Worker {
         if self.recorder.is_some() {
             return;
         }
-        match Recorder::create(path) {
+        match Recorder::create(path, self.state.health.header.frames()) {
             Ok(recorder) => {
                 self.recorder = Some(recorder);
                 self.link.recording_error = None;
