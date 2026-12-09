@@ -71,6 +71,9 @@ pub struct SecurityStore {
     pub sec_sig: Option<SecSig>,
     pub sec_siglog: Option<SecSigLog>,
     pub nav_status: Option<NavStatus>,
+    /// When the newest NAV-STATUS came. A receiver with NAV-STATUS off
+    /// keeps an old value, such as the poll answer at the start of run1.
+    pub nav_status_time: Option<StreamTime>,
     pub mon_rf: Option<MonRf>,
     pub jamming: Level,
     pub spoofing: Level,
@@ -83,6 +86,7 @@ impl Default for SecurityStore {
             sec_sig: None,
             sec_siglog: None,
             nav_status: None,
+            nav_status_time: None,
             mon_rf: None,
             jamming: Level::NoData,
             spoofing: Level::NoData,
@@ -96,7 +100,10 @@ impl SecurityStore {
         match cx.msg {
             Message::SecSig(m) => self.sec_sig = Some(m.clone()),
             Message::SecSigLog(m) => self.sec_siglog = Some(m.clone()),
-            Message::NavStatus(m) => self.nav_status = Some(m.clone()),
+            Message::NavStatus(m) => {
+                self.nav_status = Some(m.clone());
+                self.nav_status_time = Some(cx.time);
+            }
             Message::MonRf(m) => self.mon_rf = Some(m.clone()),
             _ => return,
         }

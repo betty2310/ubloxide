@@ -7,7 +7,7 @@
 //! bytes and a warning, never a guessed value.
 
 use gnss_core::msg::sec_sig::SigSecurity;
-use gnss_core::msg::{MonRf, SecSig, SecSigLog};
+use gnss_core::msg::{MonRf, NavStatus, SecSig, SecSigLog};
 use gnss_core::state::security::{Level, SecurityStore, Threat};
 use gnss_core::time::StreamTime;
 use gpui_kit::component::{ActiveTheme as _, h_flex, v_flex};
@@ -53,16 +53,7 @@ impl Render for SecurityPanel {
             .child(sec_siglog(security.sec_siglog.as_ref(), cx))
             .child(heading("Spoofing flag (NAV-STATUS)", cx))
             .child(match &security.nav_status {
-                Some(status) => field_table(
-                    [
-                        ("spoofDetState".into(), status.spoof_det.label().into()),
-                        (
-                            "Fix".into(),
-                            fix_text(status.gps_fix.label(), status.gps_fix_ok).into(),
-                        ),
-                    ],
-                    cx,
-                ),
+                Some(status) => nav_status(status, security.nav_status_time, now, cx),
                 None => placeholder("No NAV-STATUS message yet.", cx),
             })
             .child(heading("RF bands (MON-RF)", cx))
@@ -73,6 +64,38 @@ impl Render for SecurityPanel {
             .child(heading("Level changes", cx))
             .child(changes(security, now, cx))
     }
+}
+
+/// NAV-STATUS comes once per epoch while its output is on. An older value
+/// is a poll answer or an output that stopped, such as the one NAV-STATUS
+/// at the start of run1.
+const NAV_STATUS_STALE_S: f64 = 5.0;
+
+/// The spoofing state and the fix of NAV-STATUS. An old value says how old
+/// it is, and its fix reads as not current, because PVT has the fix now.
+fn nav_status(status: &NavStatus, time: Option<StreamTime>, now: StreamTime, cx: &App) -> Div {
+    let age_s = time.map_or(0.0, |time| now.seconds_since(time));
+    let stale = age_s > NAV_STATUS_STALE_S;
+    let fix = if stale {
+        "Not current".to_owned()
+    } else {
+        fix_text(status.gps_fix.label(), status.gps_fix_ok)
+    };
+    let mut rows = vec![
+        ("spoofDetState".into(), status.spoof_det.label().into()),
+        ("Fix".into(), fix.into()),
+    ];
+    if stale {
+        rows.push((
+            "Received".into(),
+            format!(
+                "{} ago. Turn on NAV-STATUS for the current state.",
+                duration(age_s)
+            )
+            .into(),
+        ));
+    }
+    field_table(rows, cx)
 }
 
 /// One row for each threat: the level in its color, and for how long.
