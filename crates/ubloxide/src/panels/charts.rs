@@ -240,6 +240,9 @@ fn section(kind: ChartKind, view: &View, cx: &App) -> Div {
     }
 }
 
+/// The top of the hAcc scale. A larger value is a gap in the chart.
+const H_ACC_MAX_M: f32 = 10_000.;
+
 fn plot(kind: ChartKind, view: &View, cx: &App) -> Result<Plot, &'static str> {
     let series = view.series;
     let colors = palette(cx).series;
@@ -259,7 +262,7 @@ fn plot(kind: ChartKind, view: &View, cx: &App) -> Result<Plot, &'static str> {
                 // thousands of kilometers, which the chart leaves out as a gap.
                 scale: Scale::Log10 {
                     min: 0.01,
-                    max: 10_000.,
+                    max: H_ACC_MAX_M,
                 },
                 ticks: [
                     (0.01, "1 cm"),
@@ -272,7 +275,12 @@ fn plot(kind: ChartKind, view: &View, cx: &App) -> Result<Plot, &'static str> {
                 ]
                 .map(|(value, label)| (value, label.into()))
                 .to_vec(),
-                value: format!("{:.3} m", newest.value),
+                // The no-fix value, 4294967.295 m, is noise in the title.
+                value: if newest.value > H_ACC_MAX_M {
+                    "more than 10 km".to_owned()
+                } else {
+                    format!("{:.3} m", newest.value)
+                },
                 legend: Vec::new(),
             })
         }
