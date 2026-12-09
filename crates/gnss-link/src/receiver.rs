@@ -257,15 +257,28 @@ impl Worker {
                         apply_frame(&mut self.state, &mut self.tasks, &mut io, time, &frame);
                     });
                     self.state.health.note_chunk(len, self.reader.stats);
+                    if let Some(replay) = source.replay() {
+                        replay.offer_state(&self.state, self.reader.stats);
+                    }
                     last_time = time;
                     dirty = true;
                 }
                 Ok(Chunk::Idle) => {}
                 Ok(Chunk::Restart) => {
-                    self.state = ReceiverState::default();
-                    self.reader = FrameReader::default();
+                    match source.replay().and_then(|replay| replay.take_checkpoint()) {
+                        Some(checkpoint) => {
+                            self.state = checkpoint.state;
+                            self.reader = FrameReader::at_offset(checkpoint.offset);
+                            self.reader.stats = checkpoint.framer;
+                            last_time = checkpoint.time;
+                        }
+                        None => {
+                            self.state = ReceiverState::default();
+                            self.reader = FrameReader::default();
+                            last_time = StreamTime::ZERO;
+                        }
+                    }
                     self.link.state = LinkState::Open;
-                    last_time = StreamTime::ZERO;
                     dirty = true;
                 }
                 Ok(Chunk::End) => {
