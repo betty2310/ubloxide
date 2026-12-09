@@ -107,7 +107,9 @@ impl ByteSource for FileSource {
             return Ok(Chunk::Restart);
         }
         if self.next_epoch >= self.index.epochs().len() {
-            if self.looping && self.index.len > 0 {
+            // A file whose epochs all have one time, such as a file with no
+            // NAV-PVT, has no length to pace a loop with. It plays one time.
+            if self.looping && self.index.start() < self.index.end() {
                 self.lap_offset_ms += self.lap_length_ms();
                 self.next_epoch = 0;
             } else {
@@ -172,6 +174,10 @@ impl Replay for FileSource {
             ReplayCommand::Pause => self.playing = false,
             ReplayCommand::Speed(speed) => self.speed = speed.max(MIN_SPEED),
             ReplayCommand::Seek(target) => {
+                // The catch-up stops at the first epoch that is not before
+                // the target. Without a limit, a target after the last
+                // epoch never stops it in a looping replay.
+                let target = target.min(self.index.end());
                 let file_time = StreamTime(self.position.millis() - self.lap_offset_ms);
                 if target <= file_time || self.lap_offset_ms != 0 {
                     self.next_epoch = 0;
