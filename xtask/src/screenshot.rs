@@ -42,8 +42,13 @@ fn capture(file: &Path) -> Result<(), String> {
 
 #[cfg(target_os = "windows")]
 fn capture(file: &Path) -> Result<(), String> {
+    // Without DPI awareness, Windows gives the screen size in scaled pixels,
+    // so at a scale of 125% the capture holds only the top-left 80%.
     let script = format!(
-        "Add-Type -AssemblyName System.Windows.Forms,System.Drawing; \
+        "Add-Type -Name Dpi -Namespace User32 -MemberDefinition \
+         '[DllImport(\"user32.dll\")] public static extern bool SetProcessDPIAware();'; \
+         [User32.Dpi]::SetProcessDPIAware() | Out-Null; \
+         Add-Type -AssemblyName System.Windows.Forms,System.Drawing; \
          $b = [System.Windows.Forms.SystemInformation]::VirtualScreen; \
          $bmp = New-Object System.Drawing.Bitmap $b.Width, $b.Height; \
          $g = [System.Drawing.Graphics]::FromImage($bmp); \
