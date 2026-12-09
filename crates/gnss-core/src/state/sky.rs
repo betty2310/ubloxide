@@ -1,0 +1,18 @@
+//! The satellites of the newest NAV-SAT, for the sky plot. Owner: the sky
+//! and signals slice.
+
+use super::FrameCx;
+use crate::msg::{Message, SatInfo};
+
+#[derive(Clone, Debug, Default)]
+pub struct SkyStore {
+    pub satellites: Vec<SatInfo>,
+}
+
+impl SkyStore {
+    pub fn apply(&mut self, cx: &FrameCx) {
+        if let Message::NavSat(sat) = cx.msg {
+            self.satellites.clone_from(&sat.satellites);
+        }
+    }
+}
