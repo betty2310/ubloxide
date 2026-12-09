@@ -110,7 +110,6 @@ fn records_the_exact_bytes_and_shows_the_same_state_with_few_snapshots() {
         "{} snapshots in {elapsed:?} for 2438 frames",
         end.seq
     );
-    assert!(wakes.load(Ordering::Relaxed) >= end.seq);
 
     // The recording has every byte, and its time index covers it.
     let status = end.link.recording.clone().unwrap();
@@ -120,6 +119,9 @@ fn records_the_exact_bytes_and_shows_the_same_state_with_few_snapshots() {
     );
     assert_eq!(end.link.recording_error, None);
     handle.close();
+    // The thread wakes the UI after it stores a snapshot, so count the
+    // wakes only after the thread stopped.
+    assert!(wakes.load(Ordering::Relaxed) >= end.seq);
     assert_eq!(
         std::fs::read(&recording).unwrap(),
         std::fs::read(RX2).unwrap()
