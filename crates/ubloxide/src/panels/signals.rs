@@ -1,9 +1,9 @@
-//! C/N0 bars for each signal. Owner: the sky and signals slice.
-//!
-//! Stub: one bar for each satellite from NAV-SAT. The slice decodes NAV-SIG
-//! and draws one bar for each signal (L1, L2, L5).
+//! C/N0 bars for each signal, from the newest NAV-SIG. Owner: the sky and
+//! signals slice.
 
-use gpui_kit::component::{ActiveTheme as _, h_flex};
+use gnss_core::msg::nav_sig::{SigInfo, SignalQuality};
+use gpui_kit::component::{ActiveTheme as _, h_flex, v_flex};
+use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use super::redraw_on_snapshot;
@@ -30,27 +30,63 @@ impl SignalsPanel {
 impl Render for SignalsPanel {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let snapshot = self.receiver.read(cx).snapshot().clone();
-        let satellites = &snapshot.state.sky.satellites;
-        if satellites.is_empty() {
-            return panel_body().child(placeholder("No NAV-SAT message yet.", cx));
+        let signals = &snapshot.state.signals.signals;
+        if signals.is_empty() {
+            return panel_body().child(placeholder("No NAV-SIG message yet.", cx));
         }
         let theme = cx.theme();
-        let (used, unused) = (theme.success, theme.muted_foreground);
-        let bars = satellites.iter().map(|sat| {
+        let (used, tracked, muted) = (theme.success, theme.info, theme.muted_foreground);
+        let bar_color = |sig: &SigInfo| {
+            if sig.used {
+                used
+            } else if matches!(
+                sig.quality,
+                SignalQuality::CodeLocked | SignalQuality::CarrierLocked
+            ) {
+                tracked
+            } else {
+                muted
+            }
+        };
+        let in_use = signals.iter().filter(|sig| sig.used).count();
+        let rows = signals.iter().enumerate().map(|(ix, sig)| {
+            // Write the satellite only on its first signal, so that the
+            // signals of one satellite read as a group.
+            let first =
+                ix == 0 || (signals[ix - 1].gnss, signals[ix - 1].sv_id) != (sig.gnss, sig.sv_id);
             h_flex()
                 .gap_2()
                 .text_sm()
-                .child(div().w(px(40.)).child(sat.label()))
+                .child(div().w(px(48.)).when(first, |cell| cell.child(sig.label())))
+                .child(div().w(px(64.)).text_color(muted).child(sig.signal_name()))
                 .child(
-                    div()
-                        .h(px(10.))
-                        .w(px(f32::from(sat.cno_dbhz) * PX_PER_DBHZ))
-                        .bg(if sat.used { used } else { unused }),
+                    div().w(px(60. * PX_PER_DBHZ)).child(
+                        div()
+                            .h(px(10.))
+                            .w(px(f32::from(sig.cno_dbhz) * PX_PER_DBHZ))
+                            .bg(bar_color(sig)),
+                    ),
                 )
-                .child(format!("{} dB-Hz", sat.cno_dbhz))
+                .child(div().w(px(64.)).child(format!("{} dB-Hz", sig.cno_dbhz)))
+                .child(div().text_color(muted).child(match sig.used {
+                    true => format!("{}, used", sig.quality.text()),
+                    false => sig.quality.text().to_owned(),
+                }))
         });
-        panel_body()
-            .child(heading("C/N0 of each satellite (NAV-SAT)", cx))
-            .children(bars)
+        panel_body().child(
+            v_flex()
+                .id("signal-list")
+                .size_full()
+                .overflow_y_scroll()
+                .gap_1()
+                .child(heading(
+                    format!(
+                        "C/N0 of {} signals, {in_use} used (NAV-SIG). Green: used. Blue: code or carrier lock.",
+                        signals.len()
+                    ),
+                    cx,
+                ))
+                .children(rows),
+        )
     }
 }
