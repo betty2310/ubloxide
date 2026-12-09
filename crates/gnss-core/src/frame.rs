@@ -11,6 +11,12 @@ const RTCM_CRC_LEN: usize = 3;
 /// NMEA 0183 allows 82 characters. u-blox PUBX and long GSV sentences can
 /// be longer, so the reader accepts more before it gives up on a `$`.
 const NMEA_MAX_LEN: usize = 400;
+/// The longest UBX payload the reader accepts. The length field allows 64 KB,
+/// and the reader holds back all later frames until a frame start has its
+/// rest. A false `B5 62` with a large length would stop the views for minutes
+/// at a low data rate. The largest messages of an F9 receiver, RXM-RAWX and
+/// NAV-SAT with all signals, stay below 5 KB.
+const UBX_MAX_PAYLOAD_LEN: usize = 8 * 1024;
 
 /// The protocol of a frame, with the message type for UBX.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -186,6 +192,11 @@ fn scan_ubx(b: &[u8]) -> Scan {
         return Scan::NeedMore;
     }
     let payload_len = usize::from(u16::from_le_bytes([b[4], b[5]]));
+    if payload_len > UBX_MAX_PAYLOAD_LEN {
+        return Scan::NotAFrame {
+            bad_checksum: false,
+        };
+    }
     let checksum_at = ubx::HEADER_LEN + payload_len;
     let frame_len = checksum_at + ubx::CHECKSUM_LEN;
     if b.len() < frame_len {
@@ -343,6 +354,28 @@ mod tests {
             FramerStats {
                 bad_checksums: 1,
                 skipped_bytes: 10
+            }
+        );
+    }
+
+    #[test]
+    fn a_false_start_with_a_huge_length_does_not_hold_back_the_next_frame() {
+        // Sync bytes and a NAV-PVT header that asks for 65535 payload bytes.
+        let mut stream = vec![0xB5, 0x62, 0x01, 0x07, 0xFF, 0xFF];
+        stream.extend_from_slice(&MON_VER_POLL);
+
+        // No `finish`: a live stream has no end.
+        let mut reader = FrameReader::default();
+        let mut frames = Vec::new();
+        reader.push(&stream, |frame| frames.push(frame));
+        assert_eq!(frames.len(), 1);
+        assert_eq!(frames[0].ubx_key(), Some(MessageKey::MON_VER));
+        assert_eq!(frames[0].offset, 6);
+        assert_eq!(
+            reader.stats,
+            FramerStats {
+                bad_checksums: 0,
+                skipped_bytes: 6
             }
         );
     }
