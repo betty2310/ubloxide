@@ -1,0 +1,178 @@
+//! The bar at the bottom of the window: the state of the receiver on screen
+//! at the left, and the receivers off screen that need attention at the
+//! right.
+
+use gnss_link::LinkState;
+use gnss_link::task::TaskState;
+use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::{ActiveTheme as _, IconName, Sizable as _, h_flex};
+use gpui_kit::*;
+
+use super::overview::{self, Summary};
+use super::receiver::Receiver;
+use super::tab::ReceiverTab;
+use super::workspace::Workspace;
+use crate::widgets::layout::chip;
+
+/// A receiver off screen shows in the status bar when its link has a
+/// problem or it sees jamming or spoofing.
+fn needs_attention(summary: &Summary) -> bool {
+    summary.problem.is_some() || summary.has_security_alert()
+}
+
+pub fn render(
+    active: Option<&Entity<ReceiverTab>>,
+    others: &[Entity<Receiver>],
+    sidebar_open: bool,
+    cx: &mut Context<Workspace>,
+) -> impl IntoElement + use<> {
+    let theme = cx.theme();
+    let (bg, border, muted, fg) = (
+        theme.status_bar,
+        theme.status_bar_border,
+        theme.muted_foreground,
+        theme.foreground,
+    );
+    let mono = theme.mono_font_family.clone();
+    let toggle = Button::new("toggle-sidebar")
+        .ghost()
+        .xsmall()
+        .icon(if sidebar_open {
+            IconName::PanelLeftClose
+        } else {
+            IconName::PanelLeftOpen
+        })
+        .tooltip("Show or hide the sidebar")
+        .on_click(cx.listener(|this, _, _, cx| this.toggle_sidebar(cx)));
+
+    let left = match active {
+        None => vec![div().child("No receiver").into_any_element()],
+        Some(tab) => receiver_state(tab, cx),
+    };
+    let alerts: Vec<AnyElement> = others
+        .iter()
+        .filter_map(|receiver| {
+            let receiver = receiver.read(cx);
+            let summary = overview::summarize(receiver.snapshot());
+            needs_attention(&summary).then(|| {
+                h_flex()
+                    .gap_1()
+                    .child(receiver.label())
+                    .child(overview::badges(&summary, cx))
+                    .into_any_element()
+            })
+        })
+        .collect();
+
+    h_flex()
+        .h(px(28.))
+        .flex_shrink_0()
+        .px_1()
+        .gap_3()
+        .bg(bg)
+        .border_t_1()
+        .border_color(border)
+        .text_xs()
+        .text_color(muted)
+        .child(toggle)
+        .children(left)
+        .child(div().flex_1())
+        .children(alerts)
+        .children(active.and_then(|tab| {
+            let pvt = tab.read(cx).receiver().read(cx).state().pvt.pvt.as_ref()?;
+            let (_, _, _, hour, minute, second) = pvt.utc;
+            Some(
+                div()
+                    .pr_2()
+                    .font_family(mono)
+                    .text_color(fg)
+                    .child(format!("UTC {hour:02}:{minute:02}:{second:02}")),
+            )
+        }))
+}
+
+/// The link, the fix, the satellites used, the accuracy, the tasks, and
+/// the message setup of one receiver.
+fn receiver_state(tab: &Entity<ReceiverTab>, cx: &App) -> Vec<AnyElement> {
+    let theme = cx.theme();
+    let tab = tab.read(cx);
+    let receiver = tab.receiver().read(cx);
+    let link = receiver.link();
+    let summary = overview::summarize(receiver.snapshot());
+    let mut parts = Vec::new();
+
+    let (dot, text) = match &link.state {
+        LinkState::Connecting => (theme.warning, "Connecting".to_owned()),
+        LinkState::Open if receiver.source().is_live() => (theme.success, "Live".to_owned()),
+        LinkState::Open => (theme.success, "Replay".to_owned()),
+        LinkState::Ended => (theme.muted_foreground, "End of file".to_owned()),
+        LinkState::Failed(why) => (theme.danger, format!("Failed: {why}")),
+    };
+    parts.push(
+        h_flex()
+            .gap_1p5()
+            .child(div().size(px(7.)).rounded_full().bg(dot))
+            .child(text)
+            .into_any_element(),
+    );
+    if let Some(module) = receiver.state().device.module() {
+        parts.push(div().child(module.to_owned()).into_any_element());
+    }
+    if let Some(fix) = summary.fix {
+        let color = if summary.has_fix {
+            theme.success
+        } else {
+            theme.muted_foreground
+        };
+        parts.push(chip(fix, color).into_any_element());
+    }
+    if let Some(pvt) = &receiver.state().pvt.pvt {
+        parts.push(
+            div()
+                .child(format!("{} SV used", pvt.num_sv))
+                .into_any_element(),
+        );
+        if summary.has_fix {
+            parts.push(
+                h_flex()
+                    .gap_1()
+                    .child("hAcc")
+                    .child(
+                        div()
+                            .font_family(theme.mono_font_family.clone())
+                            .text_color(theme.foreground)
+                            .child(format!("{:.3} m", pvt.h_acc_m)),
+                    )
+                    .into_any_element(),
+            );
+        }
+    }
+    if summary.recording {
+        parts.push(chip("REC", theme.danger).into_any_element());
+    }
+    // The newest report of each task, so that a done task stays visible
+    // while the next one runs.
+    for task in &link.tasks {
+        let text = match &task.state {
+            TaskState::Running => format!("{}: in work", task.name),
+            TaskState::Done => format!("{}: done", task.name),
+            TaskState::Failed(why) => format!("{}: {why}", task.name),
+        };
+        parts.push(div().child(text).into_any_element());
+    }
+    if let Some(summary) = tab.setup().read(cx).summary() {
+        parts.push(div().child(summary).into_any_element());
+    }
+    for error in [&link.recording_error, &link.send_error]
+        .into_iter()
+        .flatten()
+    {
+        parts.push(
+            div()
+                .text_color(theme.danger)
+                .child(error.clone())
+                .into_any_element(),
+        );
+    }
+    parts
+}

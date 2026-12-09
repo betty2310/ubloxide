@@ -11,7 +11,7 @@ the same time.
 |---|---|---|
 | `crates/gnss-core` | Framer, message decoders, the stores of each feature, replay index. No IO, no UI. | nothing |
 | `crates/gnss-link` | Sources (serial, TCP, file replay), recorder, the receiver thread, dialogues with a receiver. No UI. | `gnss-core`, `serialport` |
-| `crates/ubloxide` | The app. All GPUI code: window, tabs, panels, and the `--bench` mode. | both, `gpui-kit` |
+| `crates/ubloxide` | The app. All GPUI code: window, sidebar, tabs, panels, theme, and the `--bench` mode. | both, `gpui-kit` |
 | `xtask` | `cargo xtask proof`: measures the app and captures each panel. | `serde_json` |
 
 ## The pipeline of one receiver
@@ -66,7 +66,7 @@ receiver, at any message rate.
 |---|---|
 | Decode more fields of a message | The file of the message in `gnss-core/src/msg/`. Return the fields from `Describe::fields` so the message monitor shows them. |
 | Keep a value or a history for a view | The store of the feature in `gnss-core/src/state/`. A store must be cheap to copy: use `Ring` for a history and `Arc` for a large value. |
-| Show it | The panel in `ubloxide/src/panels/`. Read `receiver.read(cx).snapshot()` in `render`. |
+| Show it | The panel in `ubloxide/src/panels/`. Read `receiver.read(cx).snapshot()` in `render`. Take colors, fonts, and widgets from the theme as `docs/THEME.md` says. |
 | Talk to the receiver | A `LinkTask` in `gnss-link/src/tasks/`. |
 | Add a source | A file in `gnss-link/src/source/` that implements `ByteSource`. |
 
@@ -77,8 +77,10 @@ Shared files. Change them only in a small pull request of their own:
 `gnss-core/src/{lib,frame,ubx,ring,time}.rs`, `msg/mod.rs`, `msg/bytes.rs`,
 `state/mod.rs`, `gnss-link/src/{lib,receiver,task}.rs`, `source/mod.rs`,
 `source/tcp.rs`, `tasks/mod.rs`, `ubloxide/src/{main,cli}.rs`,
-`app/{mod,receiver}.rs`, `panels/mod.rs`, `widgets/{mod,layout,format}.rs`,
-`harness/`, and `xtask/`.
+`app/{mod,receiver,workspace,tab,sidebar,status_bar,empty_state}.rs`,
+`panels/mod.rs`, `theme/`, `settings.rs`,
+`widgets/{mod,layout,format,paint,chart,sky_plot}.rs`, `harness/`, and
+`xtask/`.
 
 ## Feature slices
 
@@ -87,7 +89,7 @@ Paths are below `crates/`. `core` is `gnss-core/src`, `link` is
 
 | Slice | Owns | Needs first |
 |---|---|---|
-| 1. Connect | `link/source/serial.rs`, `link/tasks/identify.rs`, `core/msg/mon_ver.rs`, `core/state/device.rs`, `app/app/workspace.rs`, new `app/app/connect.rs` | nothing |
+| 1. Connect | `link/source/serial.rs`, `link/tasks/identify.rs`, `core/msg/mon_ver.rs`, `core/state/device.rs`, new `app/app/connect.rs` | nothing |
 | 2. Message setup | `link/tasks/msgout.rs`, `core/msg/cfg_val.rs`, `core/msg/ack.rs`, new `core/cfg_keys.rs`, `app/app/tab.rs` | nothing |
 | 3. Recorder and health | `link/recorder.rs`, `link/session.rs`, `core/state/health.rs`, `core/msg/mon_txbuf.rs`, `app/panels/health.rs` | nothing. The file header uses slice 1 and 2 when they are in. |
 | 4. Message monitor and console | `core/state/messages.rs`, `core/state/packets.rs`, `app/panels/messages.rs`, `app/panels/console.rs` | nothing |
@@ -95,7 +97,7 @@ Paths are below `crates/`. `core` is `gnss-core/src`, `link` is
 | 6. Sky and signals | `core/msg/nav_sat.rs`, `core/msg/nav_sig.rs`, `core/msg/gnss.rs`, `core/state/sky.rs`, `core/state/signals.rs`, `app/panels/sky.rs`, `app/panels/signals.rs`, `app/widgets/polar.rs` | nothing |
 | 7. Security | `core/msg/sec_sig.rs`, `core/msg/sec_siglog.rs`, `core/msg/nav_status.rs`, `core/msg/mon_rf.rs`, `core/state/security.rs`, `app/panels/security.rs`, `app/app/overview.rs` | nothing |
 | 8. Spectrum | `core/msg/mon_span.rs`, `core/state/spectrum.rs`, `app/panels/spectrum.rs` | nothing |
-| 9. Time charts | `core/msg/nav_clock.rs`, `core/state/series.rs`, `app/panels/charts.rs`, new `app/widgets/chart.rs` | hAcc and clock: nothing. C/N0 lines: slice 6. AGC and jamming lines: slice 7. |
+| 9. Time charts | `core/msg/nav_clock.rs`, `core/state/series.rs`, `app/panels/charts.rs` | hAcc and clock: nothing. C/N0 lines: slice 6. AGC and jamming lines: slice 7. |
 | 10. Replay timeline | `link/source/file.rs`, `core/playback.rs`, `core/time_index.rs`, `core/state/events.rs`, `app/panels/timeline.rs`, new `app/app/sync.rs` | Fix markers: nothing. Jamming and spoofing markers: slice 7. |
 | 11. Final proof | `xtask/`, `app/harness/`, `.github/workflows/proof.yml` | all slices, and a recording with all messages on |
 

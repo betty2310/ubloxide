@@ -6,7 +6,9 @@
 //! shows live data and a replay in the same way. Only the panel on screen
 //! draws.
 //!
-//! To add a panel: add a file, a [`PanelId`], and a line in each `match`.
+//! The sidebar lists every panel by [`Group`], and a click opens it in a
+//! tab. To add a panel: add a file, a [`PanelId`], and a line in each
+//! `match`.
 
 pub mod charts;
 pub mod console;
@@ -23,7 +25,17 @@ use gpui_kit::*;
 
 use crate::app::receiver::Receiver;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+/// The headings of the sidebar. The messages group lists each message type
+/// that arrived, as a [`PanelId::Message`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Group {
+    Views,
+    Charts,
+    Messages,
+    Tools,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum PanelId {
     Pvt,
     Sky,
@@ -34,10 +46,13 @@ pub enum PanelId {
     Messages,
     Console,
     Health,
+    /// The decoded fields of one message type, by its name, such as
+    /// "NAV-PVT".
+    Message(SharedString),
 }
 
 impl PanelId {
-    /// In the order of the tabs.
+    /// The panels with a fixed place in the sidebar.
     pub const ALL: [Self; 9] = [
         Self::Pvt,
         Self::Sky,
@@ -50,22 +65,33 @@ impl PanelId {
         Self::Health,
     ];
 
-    pub fn title(self) -> &'static str {
+    pub fn title(&self) -> SharedString {
         match self {
-            Self::Pvt => "PVT",
-            Self::Sky => "Sky",
-            Self::Signals => "Signals",
-            Self::Security => "Security",
-            Self::Spectrum => "Spectrum",
-            Self::Charts => "Charts",
-            Self::Messages => "Messages",
-            Self::Console => "Console",
-            Self::Health => "Health",
+            Self::Pvt => "Position (PVT)".into(),
+            Self::Sky => "Sky plot".into(),
+            Self::Signals => "Signals".into(),
+            Self::Security => "Security".into(),
+            Self::Spectrum => "Spectrum".into(),
+            Self::Charts => "Time charts".into(),
+            Self::Messages => "Message monitor".into(),
+            Self::Console => "Console".into(),
+            Self::Health => "Health".into(),
+            Self::Message(name) => name.clone(),
+        }
+    }
+
+    pub fn group(&self) -> Group {
+        match self {
+            Self::Pvt | Self::Sky | Self::Signals | Self::Security | Self::Spectrum => Group::Views,
+            Self::Health => Group::Views,
+            Self::Charts => Group::Charts,
+            Self::Message(_) => Group::Messages,
+            Self::Messages | Self::Console => Group::Tools,
         }
     }
 
     /// The name on the command line and in screenshot file names.
-    pub fn key(self) -> &'static str {
+    pub fn key(&self) -> &'static str {
         match self {
             Self::Pvt => "pvt",
             Self::Sky => "sky",
@@ -76,6 +102,7 @@ impl PanelId {
             Self::Messages => "messages",
             Self::Console => "console",
             Self::Health => "health",
+            Self::Message(_) => "message",
         }
     }
 
@@ -83,7 +110,7 @@ impl PanelId {
         Self::ALL.into_iter().find(|panel| panel.key() == key)
     }
 
-    pub fn build(self, receiver: Entity<Receiver>, cx: &mut App) -> AnyView {
+    pub fn build(&self, receiver: Entity<Receiver>, cx: &mut App) -> AnyView {
         match self {
             Self::Pvt => cx.new(|cx| pvt::PvtPanel::new(receiver, cx)).into(),
             Self::Sky => cx.new(|cx| sky::SkyPanel::new(receiver, cx)).into(),
@@ -100,6 +127,12 @@ impl PanelId {
                 .into(),
             Self::Console => cx.new(|cx| console::ConsolePanel::new(receiver, cx)).into(),
             Self::Health => cx.new(|cx| health::HealthPanel::new(receiver, cx)).into(),
+            // The message monitor slice replaces this with
+            // `messages::MessagesPanel::single(receiver, name.clone(), cx)`,
+            // a view of this one type. Until then the monitor opens.
+            Self::Message(_) => cx
+                .new(|cx| messages::MessagesPanel::new(receiver, cx))
+                .into(),
         }
     }
 }

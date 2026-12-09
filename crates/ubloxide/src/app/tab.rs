@@ -1,37 +1,42 @@
-//! The tab of one receiver: its panels, and the replay controls for a file.
+//! The work area of one receiver: a tab for each panel that the user
+//! opened from the sidebar, the panel of the selected tab, and the replay
+//! controls for a file.
 
 use std::collections::HashMap;
 
-use gnss_link::LinkState;
-use gnss_link::task::TaskState;
-use gpui_kit::component::button::Button;
+use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::tab::{Tab, TabBar};
-use gpui_kit::component::{ActiveTheme as _, Sizable as _, h_flex, v_flex};
+use gpui_kit::component::{ActiveTheme as _, IconName, Sizable as _, v_flex};
 use gpui_kit::*;
 
+use super::empty_state;
 use super::message_setup::{AllMessagesOn, IdentifyReceiver, ReceiverSetup, RestoreMessages};
 use super::receiver::Receiver;
+use crate::panels::PanelId;
 use crate::panels::timeline::Timeline;
-use crate::panels::{PanelId, redraw_on_snapshot};
 
 pub struct ReceiverTab {
     receiver: Entity<Receiver>,
+    /// Lives as long as the receiver is open: it holds the saved output
+    /// rates and restores them when a recording stops.
     setup: Entity<ReceiverSetup>,
-    active: PanelId,
-    /// A panel is built when it is first shown.
+    /// The open tabs, in the order of the tab bar.
+    open: Vec<PanelId>,
+    active: Option<usize>,
+    /// A panel is built when it is first shown, and kept while its tab is
+    /// open, so that it keeps its own state, such as a selected row.
     panels: HashMap<PanelId, AnyView>,
     timeline: Entity<Timeline>,
-    _redraw: Subscription,
 }
 
 impl ReceiverTab {
     pub fn new(receiver: Entity<Receiver>, first: PanelId, cx: &mut Context<Self>) -> Self {
         Self {
             timeline: cx.new(|cx| Timeline::new(receiver.clone(), cx)),
-            _redraw: redraw_on_snapshot(&receiver, cx),
             setup: cx.new(|cx| ReceiverSetup::new(receiver.clone(), cx)),
             receiver,
-            active: first,
+            open: vec![first],
+            active: Some(0),
             panels: HashMap::new(),
         }
     }
@@ -40,69 +45,74 @@ impl ReceiverTab {
         &self.receiver
     }
 
-    /// One line on the state of the link, the receiver type, and the newest
-    /// task.
-    fn status_line(&self, cx: &App) -> String {
-        let receiver = self.receiver.read(cx);
-        let link = receiver.link();
-        let mut parts = vec![match &link.state {
-            LinkState::Connecting => "Connecting".to_owned(),
-            LinkState::Open => "Open".to_owned(),
-            LinkState::Ended => "End of file".to_owned(),
-            LinkState::Failed(why) => format!("Failed: {why}"),
-        }];
-        if let Some(module) = receiver.state().device.module() {
-            parts.push(module.to_owned());
-        }
-        for task in &link.tasks {
-            parts.push(match &task.state {
-                TaskState::Running => format!("{}: in work", task.name),
-                TaskState::Done => format!("{}: done", task.name),
-                TaskState::Failed(why) => format!("{}: {why}", task.name),
-            });
-        }
-        parts.extend(self.setup.read(cx).summary());
-        parts.extend(link.recording_error.clone());
-        parts.extend(link.send_error.clone());
-        parts.join(" · ")
+    pub fn setup(&self) -> &Entity<ReceiverSetup> {
+        &self.setup
+    }
+
+    pub fn active_panel(&self) -> Option<&PanelId> {
+        self.open.get(self.active?)
+    }
+
+    /// Shows the panel, in a new tab when it has none.
+    pub fn open(&mut self, panel: PanelId, cx: &mut Context<Self>) {
+        let ix = match self.open.iter().position(|open| *open == panel) {
+            Some(ix) => ix,
+            None => {
+                self.open.push(panel);
+                self.open.len() - 1
+            }
+        };
+        self.active = Some(ix);
+        cx.notify();
+    }
+
+    fn close(&mut self, ix: usize, cx: &mut Context<Self>) {
+        let panel = self.open.remove(ix);
+        self.panels.remove(&panel);
+        self.active = match self.active {
+            _ if self.open.is_empty() => None,
+            Some(active) if active > ix => Some(active - 1),
+            Some(active) => Some(active.min(self.open.len() - 1)),
+            None => None,
+        };
+        cx.notify();
     }
 }
 
 impl Render for ReceiverTab {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let active = self.active;
-        if !self.panels.contains_key(&active) {
-            let panel = active.build(self.receiver.clone(), cx);
-            self.panels.insert(active, panel);
-        }
-        let panel = self.panels[&active].clone();
-        let is_live = self.receiver.read(cx).source().is_live();
-        let muted = cx.theme().muted_foreground;
-
-        let run = |id: &'static str, label: &'static str, cx: &mut Context<Self>| {
-            Button::new(id)
-                .small()
-                .label(label)
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    let setup = this.setup.read(cx);
-                    match id {
-                        "identify" => setup.identify(cx),
-                        "restore" => setup.restore(cx),
-                        _ => setup.all_messages_on(cx),
-                    }
-                }))
+        let body = match self.active_panel().cloned() {
+            Some(panel) => {
+                if !self.panels.contains_key(&panel) {
+                    let view = panel.build(self.receiver.clone(), cx);
+                    self.panels.insert(panel.clone(), view);
+                }
+                div().size_full().child(self.panels[&panel].clone())
+            }
+            None => empty_state::render(
+                "Nothing open",
+                "Pick a view, a chart, or a message type in the sidebar.",
+                div(),
+                cx,
+            ),
         };
-        let has_saved = self.setup.read(cx).has_saved();
-        let live_buttons = is_live.then(|| {
-            [
-                run("identify", "Identify", cx),
-                if has_saved {
-                    run("restore", "Restore messages", cx)
-                } else {
-                    run("all-on", "All messages on", cx)
-                },
-            ]
+        let tabs = self.open.iter().enumerate().map(|(ix, panel)| {
+            let close = Button::new(("close-tab", ix))
+                .ghost()
+                .xsmall()
+                .icon(IconName::Close)
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    cx.stop_propagation();
+                    this.close(ix, cx);
+                }));
+            let tab = Tab::new().label(panel.title()).suffix(close);
+            if matches!(panel, PanelId::Message(_)) {
+                tab.font_family(cx.theme().mono_font_family.clone())
+            } else {
+                tab
+            }
         });
+        let tabs: Vec<Tab> = tabs.collect();
 
         v_flex()
             .size_full()
@@ -118,30 +128,15 @@ impl Render for ReceiverTab {
                 cx.listener(|this, _: &RestoreMessages, _, cx| this.setup.read(cx).restore(cx)),
             )
             .child(
-                h_flex()
-                    .gap_2()
-                    .px_3()
-                    .py_1()
-                    .text_sm()
-                    .text_color(muted)
-                    .child(div().flex_1().child(self.status_line(cx)))
-                    .children(live_buttons.into_iter().flatten()),
-            )
-            .child(
                 TabBar::new("panels")
-                    .selected_index(
-                        PanelId::ALL
-                            .iter()
-                            .position(|&id| id == active)
-                            .unwrap_or(0),
-                    )
-                    .children(PanelId::ALL.map(|id| Tab::new().label(id.title())))
+                    .selected_index(self.active.unwrap_or(usize::MAX))
+                    .children(tabs)
                     .on_click(cx.listener(|this, ix: &usize, _, cx| {
-                        this.active = PanelId::ALL[*ix];
+                        this.active = Some(*ix);
                         cx.notify();
                     })),
             )
-            .child(div().flex_1().overflow_hidden().child(panel))
+            .child(div().flex_1().min_h_0().overflow_hidden().child(body))
             .child(self.timeline.clone())
     }
 }
