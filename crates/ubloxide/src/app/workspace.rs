@@ -3,16 +3,19 @@
 //! receiver on screen can show, its tabs and the panel of the selected tab,
 //! and the status bar.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Instant;
 
 use gnss_link::session::{self, Session};
 use gnss_link::source::{self, serial};
-use gnss_link::{ReceiverConfig, SourceSpec};
+use gnss_link::{ReceiverConfig, RecordingStatus, SourceSpec};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenu, PopupMenuItem};
-use gpui_kit::component::{ActiveTheme as _, IconName, Sizable as _, TitleBar, h_flex, v_flex};
+use gpui_kit::component::tooltip::Tooltip;
+use gpui_kit::component::{
+    ActiveTheme as _, Disableable as _, IconName, Sizable as _, TitleBar, h_flex, v_flex,
+};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
@@ -27,6 +30,8 @@ use crate::harness::Bench;
 use crate::panels::PanelId;
 use crate::settings::{FontChoice, Settings, ThemeChoice};
 use crate::theme::{self, palette};
+use crate::widgets::format::byte_count;
+use crate::widgets::layout::chip;
 
 /// USB ignores the baud rate. The connect slice finds it for a UART.
 const DEFAULT_BAUD: u32 = 115_200;
@@ -41,6 +46,9 @@ pub struct Workspace {
     /// What the newest action for all receivers did, such as \"No u-blox
     /// receiver found.\"
     notice: Option<SharedString>,
+    /// When the app first saw a receiver record, for the time in the
+    /// recording strip of the title bar.
+    recording_since: Option<Instant>,
     bench: Option<Bench>,
     icon: Arc<Image>,
     /// Redraw the title bar, the sidebar, and the status bar when a
@@ -66,6 +74,7 @@ impl Workspace {
                 .unwrap_or_else(session::default_root),
             sidebar_open: true,
             notice: None,
+            recording_since: None,
             bench: None,
             icon: Arc::new(Image::from_bytes(ImageFormat::Png, APP_ICON.to_vec())),
             _redraw: Vec::new(),
@@ -216,10 +225,11 @@ impl Workspace {
                 })
             })
             .collect();
+        // The recording strip replaces this notice once the files open.
         self.notice = Some(if live.is_empty() {
             "No live receiver to record.".into()
         } else {
-            format!("Recording to {}", session.dir.display()).into()
+            "Starting the recording…".into()
         });
         for (setup, path) in live {
             setup.update(cx, |setup, cx| setup.all_messages_on_then_record(path, cx));
@@ -244,12 +254,13 @@ impl Workspace {
     /// The button that names the receiver on screen and opens the list of
     /// receivers and the ways to add one.
     fn receiver_picker(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let receivers: Vec<(SharedString, Summary)> = self
+        let receivers: Vec<(SharedString, Summary, bool)> = self
             .receivers(cx)
             .iter()
             .map(|receiver| {
                 let receiver = receiver.read(cx);
-                (receiver.label(), overview::summarize(receiver.snapshot()))
+                let summary = overview::summarize(receiver.snapshot());
+                (receiver.label(), summary, receiver.source().is_live())
             })
             .collect();
         let active = self.active;
@@ -264,10 +275,18 @@ impl Workspace {
 
         let button = Button::new("receiver-picker").ghost().small();
         let button = match receivers.get(active) {
-            Some((label, summary)) => button
-                .child(dot(fix_color(summary, cx)))
-                .child(label.clone())
-                .child(overview::badges(summary, cx)),
+            Some((label, summary, live)) => {
+                // The recording strip next to the picker shows REC.
+                let summary = Summary {
+                    recording: false,
+                    ..summary.clone()
+                };
+                button
+                    .child(dot(fix_color(&summary, cx)))
+                    .child(label.clone())
+                    .child(mode_chip(*live, cx))
+                    .child(overview::badges(&summary, cx))
+            }
             None => button.child(div().text_color(muted).child("No receiver")),
         };
         let button = button.child(
@@ -285,8 +304,8 @@ impl Workspace {
                 }
             };
             let mut menu = menu.min_w(px(300.)).label("Receivers");
-            for (ix, (label, summary)) in receivers.iter().enumerate() {
-                let (label, summary) = (label.clone(), summary.clone());
+            for (ix, (label, summary, live)) in receivers.iter().enumerate() {
+                let (label, summary, live) = (label.clone(), summary.clone(), *live);
                 let workspace = workspace.clone();
                 menu = menu.item(
                     PopupMenuItem::element(move |_, cx| {
@@ -294,6 +313,7 @@ impl Workspace {
                             .gap_2()
                             .child(dot(fix_color(&summary, cx)))
                             .child(label.clone())
+                            .child(mode_chip(live, cx))
                             .child(overview::badges(&summary, cx))
                     })
                     .checked(ix == active)
@@ -388,6 +408,84 @@ fn change_settings(edit: impl FnOnce(&mut Settings), window: &mut Window, cx: &m
     theme::apply(Some(window), cx);
 }
 
+/// Says whether a receiver is a live port or the replay of a file.
+fn mode_chip(live: bool, cx: &App) -> Div {
+    let theme = cx.theme();
+    if live {
+        chip("Live", theme.success)
+    } else {
+        chip("Replay", theme.muted_foreground)
+    }
+}
+
+/// The file that the receiver on screen records to, or the first other
+/// receiver that records, with the time since the recording started and the
+/// size of the file. None when no receiver records.
+fn recording_strip(
+    receivers: &[Entity<Receiver>],
+    active: usize,
+    root: &Path,
+    since: Instant,
+    cx: &App,
+) -> Option<impl IntoElement + use<>> {
+    let files: Vec<(usize, RecordingStatus)> = receivers
+        .iter()
+        .enumerate()
+        .filter_map(|(ix, receiver)| Some((ix, receiver.read(cx).link().recording.clone()?)))
+        .collect();
+    let (_, shown) = files
+        .iter()
+        .find(|(ix, _)| *ix == active)
+        .or(files.first())?;
+    let path = shown.path.strip_prefix(root).unwrap_or(&shown.path);
+    let theme = cx.theme();
+    let (red, fg) = (theme.danger, theme.foreground);
+    Some(
+        h_flex()
+            .id("recording-strip")
+            .min_w_0()
+            .gap_2()
+            .px_2()
+            .py_0p5()
+            .rounded_md()
+            .bg(red.opacity(0.14))
+            .text_xs()
+            .text_color(red)
+            .child(dot(red))
+            .child(format!("REC {}", clock(since.elapsed().as_secs())))
+            .child(
+                div()
+                    .min_w_0()
+                    .truncate()
+                    .text_color(fg)
+                    .child(path.display().to_string()),
+            )
+            .child(div().flex_shrink_0().child(byte_count(shown.bytes)))
+            .when(files.len() > 1, |strip| {
+                strip.child(
+                    div()
+                        .flex_shrink_0()
+                        .child(format!("+{} more", files.len() - 1)),
+                )
+            })
+            .tooltip({
+                let full = shown.path.display().to_string();
+                move |window, cx| Tooltip::new(full.clone()).build(window, cx)
+            }),
+    )
+}
+
+/// Minutes and seconds, with hours when there are any, such as "02:14" or
+/// "1:02:14".
+fn clock(seconds: u64) -> String {
+    let (hours, minutes, seconds) = (seconds / 3600, seconds / 60 % 60, seconds % 60);
+    if hours > 0 {
+        format!("{hours}:{minutes:02}:{seconds:02}")
+    } else {
+        format!("{minutes:02}:{seconds:02}")
+    }
+}
+
 fn fix_color(summary: &Summary, cx: &App) -> Hsla {
     let theme = cx.theme();
     match (&summary.problem, summary.has_fix) {
@@ -406,18 +504,41 @@ impl Render for Workspace {
         if let Some(bench) = &self.bench {
             bench.on_render(window, cx);
         }
-        let recording = recording::is_recording(&self.receivers(cx), cx);
+        let receivers = self.receivers(cx);
+        let recording = recording::is_recording(&receivers, cx);
+        match (recording, self.recording_since) {
+            (true, None) => {
+                self.recording_since = Some(Instant::now());
+                self.notice = None;
+            }
+            (false, Some(_)) => self.recording_since = None,
+            _ => {}
+        }
+        let any_live = receivers
+            .iter()
+            .any(|receiver| receiver.read(cx).source().is_live());
         let record = Button::new("record")
             .small()
             .on_click(cx.listener(|this, _, _, cx| this.toggle_recording(cx)));
         let record = if recording {
-            record.danger().label("Stop recording")
-        } else {
+            record.danger().label("Stop")
+        } else if any_live {
             record
                 .outline()
+                .tooltip("Record all live receivers")
                 .child(dot(cx.theme().danger))
                 .child("Record")
+        } else {
+            // A replay is not recorded again.
+            record
+                .outline()
+                .disabled(true)
+                .tooltip("Connect a receiver to record")
+                .label("Record")
         };
+        let strip = self.recording_since.and_then(|since| {
+            recording_strip(&receivers, self.active, &self.record_root, since, cx)
+        });
         let picker = self.receiver_picker(cx);
 
         let theme = cx.theme();
@@ -445,6 +566,7 @@ impl Render for Workspace {
                         ),
                 )
                 .child(picker)
+                .children(strip)
                 .children(
                     self.notice
                         .clone()

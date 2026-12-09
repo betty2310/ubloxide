@@ -14,18 +14,20 @@ it changes at once when the user changes the theme.
 The window is laid out as in Zed:
 
 - **Title bar** (`app/workspace.rs`): the app icon and name, the receiver
-  picker, Open file, Record, and the gear menu. The picker lists the
-  receivers with `overview::badges`, the ways to add one, and the actions for
-  the receiver on screen.
+  picker, Open file, Record, and the gear menu. The picker names the receiver
+  on screen with a Live or Replay chip. It lists the receivers with
+  `overview::badges`, the ways to add one, and the actions for the receiver
+  on screen. While a receiver records, a red strip shows its file, the time,
+  and the size. Record is off when no receiver is live.
 - **Sidebar** (`app/sidebar.rs`): everything the receiver on screen can show,
   in the groups Views, Charts, Messages, and Tools. The messages group has one
   row for each message type that arrived, with its rate. A click opens the
   item in a tab.
 - **Tabs and main view** (`app/tab.rs`): one tab for each open item, the panel
   of the selected tab, and the replay bar of a file.
-- **Status bar** (`app/status_bar.rs`): the link, the fix, the satellites
-  used, hAcc, and UTC of the receiver on screen, and the receivers off screen
-  that have a problem.
+- **Status bar** (`app/status_bar.rs`): the link when it is not open, the
+  fix, the satellites used, hAcc, and UTC of the receiver on screen, and the
+  receivers off screen that have a problem.
 - **Empty state** (`app/empty_state.rs`): a pixel scene of satellites, orbits,
   a receiver, and Earth, drawn in the theme colors behind a note and its
   actions. Use `empty_state::render` when a whole view has nothing to show.
