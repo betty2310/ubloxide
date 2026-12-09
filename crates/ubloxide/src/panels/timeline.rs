@@ -343,33 +343,26 @@ impl Render for Timeline {
 
         // A card like a debugger's toolbar, in a strip below the panel. The
         // strip takes the card's height, which grows with the lanes, so the
-        // card never hides the last rows of a panel.
+        // card never hides the last rows of a panel. The card is as wide as
+        // the panel, so the lanes get all the width for a seek by pointer.
         let (popover, shadow) = (theme.popover, theme.border);
-        div()
-            .flex_shrink_0()
-            .px_4()
-            .pt_1()
-            .pb_3()
-            .flex()
-            .justify_center()
-            .child(
-                v_flex()
-                    .id("replay-bar")
-                    .w_full()
-                    .max_w(px(760.))
-                    .gap_1()
-                    .px_2()
-                    .pt_1()
-                    .pb_2()
-                    .rounded_lg()
-                    .border_1()
-                    .border_color(shadow)
-                    .bg(popover)
-                    .shadow_lg()
-                    .text_sm()
-                    .child(controls)
-                    .children(lanes_view(self, &group, fraction, cx).map(|lanes| lanes.px_1())),
-            )
+        div().flex_shrink_0().px_4().pt_1().pb_3().child(
+            v_flex()
+                .id("replay-bar")
+                .w_full()
+                .gap_1()
+                .px_2()
+                .pt_1()
+                .pb_2()
+                .rounded_lg()
+                .border_1()
+                .border_color(shadow)
+                .bg(popover)
+                .shadow_lg()
+                .text_sm()
+                .child(controls)
+                .children(lanes_view(self, &group, fraction, cx).map(|lanes| lanes.px_1())),
+        )
     }
 }
 
