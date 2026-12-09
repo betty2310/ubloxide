@@ -199,19 +199,15 @@ fn a_seek_past_the_end_of_a_looping_replay_stops_at_the_last_epoch() {
     let handle = ReceiverHandle::spawn(replay(1.0, true), || {});
     handle.send(Command::Replay(ReplayCommand::Pause));
     handle.send(Command::Replay(ReplayCommand::Seek(StreamTime(10_000_000))));
-    // NAV-PVT comes each 1000 ms from 0 to 345 000 ms, so 345 are before
-    // the last epoch.
-    wait_for(&handle, "the seek is done", |s| nav_pvt_count(s) >= 345);
+    // NAV-PVT comes each 1000 ms from 0 to 345 000 ms. The seek shows the
+    // last epoch and does not start the next loop.
+    wait_for(&handle, "the seek is done", |s| nav_pvt_count(s) >= 346);
     std::thread::sleep(Duration::from_millis(150));
     let later = handle.snapshot();
-    assert_eq!(nav_pvt_count(&later), 345, "the replay must not run on");
+    assert_eq!(nav_pvt_count(&later), 346, "the replay must not run on");
     let replay = later.link.replay.unwrap();
     assert!(!replay.playing);
-    assert!(
-        (344_000..345_000).contains(&replay.position.millis()),
-        "{:?}",
-        replay.position
-    );
+    assert_eq!(replay.position, StreamTime(345_000));
 }
 
 #[test]
