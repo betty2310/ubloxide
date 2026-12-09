@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/gnss-core", "crates/ubloxide"]
+members = ["crates/gnss-core", "crates/gnss-link", "crates/ubloxide", "xtask"]
 
 [workspace.package]
 version = "0.1.0"
@@ -12,3 +12,15 @@ repository = "https://github.com/betty2310/ubloxide"
 # GPUI Kit pins GPUI (gpui-pre 0.3.16 = Zed commit 344bcda) and gpui-component
 # to versions that match. Upgrade it as one unit.
 gpui-kit = "=0.13.0"
+
+gnss-core = { path = "crates/gnss-core" }
+gnss-link = { path = "crates/gnss-link" }
+
+# Without the libudev feature, Linux needs no extra system package. The port
+# list then comes from sysfs and still has the USB vendor ID.
+serialport = { version = "4.10", default-features = false }
+
+# GPUI already uses these three, so they add no new crate to the build.
+async-channel = "2.5"
+sysinfo = "0.31"
+serde_json = "1"
