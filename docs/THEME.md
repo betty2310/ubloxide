@@ -96,7 +96,7 @@ the value with a space: `2.533 m`, `47 dB-Hz`, `1 Hz`.
 |---|---|
 | `widgets::sky_plot::sky_plot(satellites, cx)` | The sky plot: rings at 0°, 30°, and 60°, N, E, S, and W, a dot for each satellite in the color of its constellation with its name, filled when used and a ring when only tracked. It fills its parent. Pass a `Vec<SkySat>`, without the satellites that have no elevation. |
 | `widgets::sky_plot::sky_legend(&satellites, cx)` | The constellations on the plot, and what a filled and a ring dot mean. |
-| `widgets::chart::time_chart(chart, cx)` | Lines over time, newest at the right, with a grid at the value ticks and the time before now below. `Scale::Log10` for values over many factors of ten, such as hAcc. A value outside the scale is a gap. Give it a height. |
+| `widgets::chart::time_chart(chart, cx)` | Lines over time that scroll, newest at `now` at the right, `span_s` seconds wide, with a grid at `ticks` and the time before now below. Each `ChartLine` reads its samples from a `Series` and can mark its newest value with a dot. A `Band` shades a time span, such as an alert. `Scale::Log10` is for values over many factors of ten, such as hAcc. `linear_scale` makes a linear scale with round ticks, and `unit_label` writes their labels. A value outside the scale is a gap. Give the chart a height. |
 | `widgets::paint` | `Label`, `line`, and `circle`, for your own `canvas`. |
 
 Before you draw a new kind of picture, look here. When a second panel needs
