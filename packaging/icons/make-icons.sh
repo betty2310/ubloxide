@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Makes the platform icons from docs/design/app-icon.png (1024 px).
+# Makes the platform icons from docs/design/app-icon.png (1024 px), and the
+# Windows icon from docs/design/app-icon-windows*.png.
 # Run it on macOS (for iconutil) with ImageMagick installed, after a change
 # to the app icon, and commit the results:
 #   ubloxide.icns     macOS app bundle
@@ -10,7 +11,20 @@ set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 source="$here/../../docs/design/app-icon.png"
 
-magick "$source" -define icon:auto-resize=256,128,64,48,32,24,16 "$here/ubloxide.ico"
+# Windows shows app icons with no tile behind them, so the .ico has the
+# mascot alone, as large as the icon. Up to 48 px, which the taskbar uses,
+# it is a simpler drawing with thicker lines and no satellites.
+windows="$here/../../docs/design/app-icon-windows.png"
+windows_small="$here/../../docs/design/app-icon-windows-small.png"
+frames=()
+for size in 256 64; do
+  frames+=("(" "$windows" -resize "${size}x${size}" ")")
+done
+for size in 48 40 32 24 20 16; do
+  frames+=("(" "$windows_small" -resize "${size}x${size}" ")")
+done
+magick "${frames[@]}" "$here/ubloxide.ico"
+
 magick "$source" -resize 512x512 "$here/ubloxide-512.png"
 
 iconset="$(mktemp -d)/ubloxide.iconset"
