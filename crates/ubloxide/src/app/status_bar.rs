@@ -5,6 +5,7 @@
 use gnss_link::LinkState;
 use gnss_link::task::TaskState;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{ActiveTheme as _, IconName, Sizable as _, h_flex};
 use gpui_kit::*;
 
@@ -56,6 +57,7 @@ pub fn render(
             let summary = overview::summarize(receiver.snapshot());
             needs_attention(&summary).then(|| {
                 h_flex()
+                    .flex_shrink_0()
                     .gap_1()
                     .child(receiver.label())
                     .child(overview::badges(&summary, cx))
@@ -75,14 +77,23 @@ pub fn render(
         .text_xs()
         .text_color(muted)
         .child(toggle)
-        .children(left)
-        .child(div().flex_1())
+        // The state of the receiver takes the space that is left, so the
+        // alerts and the clock at the right stay in the window.
+        .child(
+            h_flex()
+                .flex_1()
+                .min_w_0()
+                .overflow_hidden()
+                .gap_3()
+                .children(left),
+        )
         .children(alerts)
         .children(active.and_then(|tab| {
             let pvt = tab.receiver().read(cx).state().pvt.pvt.as_ref()?;
             let (_, _, _, hour, minute, second) = pvt.utc;
             Some(
                 div()
+                    .flex_shrink_0()
                     .pr_2()
                     .font_family(mono)
                     .text_color(fg)
@@ -102,6 +113,7 @@ fn receiver_state(tab: &OpenReceiver, cx: &App) -> Vec<AnyElement> {
     // about.
     let mut parts = vec![
         h_flex()
+            .flex_shrink_0()
             .gap_1p5()
             .child(color_mark(tab.color(cx)))
             .child(receiver.label())
@@ -119,6 +131,7 @@ fn receiver_state(tab: &OpenReceiver, cx: &App) -> Vec<AnyElement> {
     if let Some((dot, text)) = link_state {
         parts.push(
             h_flex()
+                .flex_shrink_0()
                 .gap_1p5()
                 .child(div().size(px(7.)).rounded_full().bg(dot))
                 .child(text)
@@ -126,7 +139,12 @@ fn receiver_state(tab: &OpenReceiver, cx: &App) -> Vec<AnyElement> {
         );
     }
     if let Some(module) = receiver.state().device.module() {
-        parts.push(div().child(module.to_owned()).into_any_element());
+        parts.push(
+            div()
+                .flex_shrink_0()
+                .child(module.to_owned())
+                .into_any_element(),
+        );
     }
     if let Some(fix) = summary.fix {
         let color = if summary.has_fix {
@@ -134,17 +152,19 @@ fn receiver_state(tab: &OpenReceiver, cx: &App) -> Vec<AnyElement> {
         } else {
             theme.muted_foreground
         };
-        parts.push(chip(fix, color).into_any_element());
+        parts.push(chip(fix, color).flex_shrink_0().into_any_element());
     }
     if let Some(pvt) = &receiver.state().pvt.pvt {
         parts.push(
             div()
+                .flex_shrink_0()
                 .child(format!("{} SV used", pvt.num_sv))
                 .into_any_element(),
         );
         if summary.has_fix {
             parts.push(
                 h_flex()
+                    .flex_shrink_0()
                     .gap_1()
                     .child("hAcc")
                     .child(
@@ -159,27 +179,47 @@ fn receiver_state(tab: &OpenReceiver, cx: &App) -> Vec<AnyElement> {
     }
     // The newest report of each task, so that a done task stays visible
     // while the next one runs.
-    for task in &link.tasks {
-        let text = match &task.state {
-            TaskState::Running => format!("{}: in work", task.name),
-            TaskState::Done => format!("{}: done", task.name),
-            TaskState::Failed(why) => format!("{}: {why}", task.name),
+    for (ix, task) in link.tasks.iter().enumerate() {
+        // Only the reason of a failure can be long. A short state stays
+        // whole, so the long texts give way first.
+        let part = match &task.state {
+            TaskState::Running => short_text(format!("{}: in work", task.name)),
+            TaskState::Done => short_text(format!("{}: done", task.name)),
+            TaskState::Failed(why) => {
+                long_text(("status-task", ix), format!("{}: {why}", task.name)).into_any_element()
+            }
         };
-        parts.push(div().child(text).into_any_element());
+        parts.push(part);
     }
     if let Some(summary) = tab.setup().read(cx).summary() {
-        parts.push(div().child(summary).into_any_element());
+        parts.push(long_text("status-setup", summary).into_any_element());
     }
-    for error in [&link.recording_error, &link.send_error]
+    for (ix, error) in [&link.recording_error, &link.send_error]
         .into_iter()
         .flatten()
+        .enumerate()
     {
         parts.push(
-            div()
+            long_text(("status-error", ix), error.clone())
                 .text_color(theme.danger)
-                .child(error.clone())
                 .into_any_element(),
         );
     }
     parts
+}
+
+fn short_text(text: String) -> AnyElement {
+    div().flex_shrink_0().child(text).into_any_element()
+}
+
+/// A text that can be long, such as the result of "Turn on all messages".
+/// When the bar is too short it ends in "…", and its tooltip shows all of
+/// it.
+fn long_text(id: impl Into<ElementId>, text: String) -> Stateful<Div> {
+    div()
+        .id(id)
+        .min_w_0()
+        .truncate()
+        .child(text.clone())
+        .tooltip(move |window, cx| Tooltip::new(text.clone()).build(window, cx))
 }
