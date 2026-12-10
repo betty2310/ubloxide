@@ -625,14 +625,23 @@ impl Render for Workspace {
                 )
                 .child(div().flex_1())
                 .child(
-                    Button::new("open")
-                        .small()
-                        .outline()
-                        .label("Open file")
-                        .on_click(cx.listener(|this, _, _, cx| this.open_files(cx))),
-                )
-                .child(record)
-                .child(settings_menu()),
+                    // The title bar is a drag area. On Windows a press there
+                    // starts the system move loop, which swallows the
+                    // release, so a button would never get its click. The
+                    // occluding group hides the drag area under the buttons.
+                    h_flex()
+                        .occlude()
+                        .gap_2()
+                        .child(
+                            Button::new("open")
+                                .small()
+                                .outline()
+                                .label("Open file")
+                                .on_click(cx.listener(|this, _, _, cx| this.open_files(cx))),
+                        )
+                        .child(record)
+                        .child(settings_menu()),
+                ),
         );
 
         let body = if self.open.is_empty() {
