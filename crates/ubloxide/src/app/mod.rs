@@ -1,10 +1,11 @@
-//! The window: the title bar, the sidebar, the tabs of the receiver on
-//! screen, and the status bar.
+//! The window: the title bar, the sidebar, the panes and their tabs, and
+//! the status bar.
 
 mod connect;
 mod empty_state;
 mod message_setup;
 pub mod overview;
+mod panes;
 pub mod receiver;
 pub mod recording;
 mod sidebar;
@@ -13,4 +14,5 @@ pub mod sync;
 mod tab;
 mod workspace;
 
+pub use tab::bind_keys;
 pub use workspace::Workspace;

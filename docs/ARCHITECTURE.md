@@ -11,7 +11,7 @@ the same time.
 |---|---|---|
 | `crates/gnss-core` | Framer, message decoders, the stores of each feature, replay index. No IO, no UI. | nothing |
 | `crates/gnss-link` | Sources (serial, TCP, file replay), recorder, the receiver thread, dialogues with a receiver. No UI. | `gnss-core`, `serialport` |
-| `crates/ubloxide` | The app. All GPUI code: window, sidebar, tabs, panels, theme, and the `--bench` mode. | both, `gpui-kit` |
+| `crates/ubloxide` | The app. All GPUI code: window, sidebar, panes and tabs, panels, theme, and the `--bench` mode. | both, `gpui-kit` |
 | `xtask` | `cargo xtask proof`: measures the app and captures each panel. | `serde_json` |
 
 ## The pipeline of one receiver
@@ -77,7 +77,7 @@ Shared files. Change them only in a small pull request of their own:
 `gnss-core/src/{lib,frame,ubx,ring,time}.rs`, `msg/mod.rs`, `msg/bytes.rs`,
 `state/mod.rs`, `gnss-link/src/{lib,receiver,task}.rs`, `source/mod.rs`,
 `source/tcp.rs`, `tasks/mod.rs`, `ubloxide/src/{main,cli}.rs`,
-`app/{mod,receiver,workspace,tab,sidebar,status_bar,empty_state}.rs`,
+`app/{mod,receiver,workspace,tab,panes,sidebar,status_bar,empty_state}.rs`,
 `panels/mod.rs`, `theme/`, `settings.rs`,
 `widgets/{mod,layout,format,paint,chart,sky_plot}.rs`, `harness/`, and
 `xtask/`.

@@ -76,11 +76,22 @@ impl Render for SkyPanel {
 
         panel_body()
             .flex_row()
-            .child(div().flex_1().h_full().child(sky_plot(on_plot, cx)))
             .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .h_full()
+                    .child(sky_plot(on_plot, cx)),
+            )
+            .child(
+                // In a narrow pane, such as one of four, the plot keeps most
+                // of the width and the list gives way.
                 v_flex()
                     .id("satellite-list")
-                    .w(px(380.))
+                    .w(relative(0.4))
+                    .max_w(px(380.))
+                    .flex_shrink_0()
+                    .overflow_x_hidden()
                     .h_full()
                     .overflow_y_scroll()
                     .gap_1()

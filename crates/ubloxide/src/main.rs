@@ -35,6 +35,7 @@ fn main() {
         .run(move |cx| {
             gpui_kit::init(cx);
             theme::init(settings::Settings::load(), cx);
+            app::bind_keys(cx);
             cx.on_window_closed(|cx, _| cx.quit()).detach();
             let bounds = Bounds::centered(None, size(px(1280.), px(800.)), cx);
             gpui_kit::open_window(
