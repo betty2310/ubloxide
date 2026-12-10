@@ -10,7 +10,9 @@ const RTCM_HEADER_LEN: usize = 3;
 const RTCM_CRC_LEN: usize = 3;
 /// NMEA 0183 allows 82 characters. u-blox PUBX and long GSV sentences can
 /// be longer, so the reader accepts more before it gives up on a `$`.
-const NMEA_MAX_LEN: usize = 400;
+/// PUBX,03 gives about 19 bytes for each satellite: a ZED-F9P that lists 32
+/// satellites sends 605 bytes. This limit leaves room for about 100.
+const NMEA_MAX_LEN: usize = 2048;
 /// The longest UBX payload the reader accepts. The length field allows 64 KB,
 /// and the reader holds back all later frames until a frame start has its
 /// rest. A false `B5 62` with a large length would stop the views for minutes
@@ -384,6 +386,25 @@ mod tests {
                 skipped_bytes: 6
             }
         );
+    }
+
+    #[test]
+    fn reads_a_pubx_03_with_many_satellites() {
+        // A ZED-F9P (HPG 1.51) sent this layout with 32 satellites, 605 bytes.
+        let mut text = "PUBX,03,32".to_owned();
+        for sv in 1..=32 {
+            text.push_str(&format!(",{sv},U,181,29,37,064"));
+        }
+        let checksum = text.bytes().fold(0u8, |sum, c| sum ^ c);
+        let mut stream = format!("${text}*{checksum:02X}\r\n").into_bytes();
+        assert!(stream.len() > 600, "{} bytes", stream.len());
+        stream.extend_from_slice(&MON_VER_POLL);
+
+        let (frames, stats) = read_in_chunks(&stream, 64);
+        let names: Vec<_> = frames.iter().map(Frame::name).collect();
+        assert_eq!(names, ["NMEA PUBX", "MON-VER"]);
+        assert_eq!(frames[0].payload(), text.as_bytes());
+        assert_eq!(stats, FramerStats::default());
     }
 
     #[test]
