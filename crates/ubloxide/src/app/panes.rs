@@ -89,6 +89,20 @@ pub enum Node<T> {
     Split(Split<T>),
 }
 
+/// The tree as it is saved: without ids, and with tabs in any form.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Saved<T> {
+    Pane {
+        tabs: Vec<T>,
+        active: usize,
+    },
+    Split {
+        axis: Axis,
+        sizes: Vec<f32>,
+        children: Vec<Saved<T>>,
+    },
+}
+
 /// A part of the main area, as fractions of its width and height.
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Rect {
@@ -467,6 +481,99 @@ impl<T: Clone + PartialEq> Panes<T> {
         };
     }
 
+    /// The tree without ids, with each tab as `save` makes it, and the place
+    /// of the focused pane in [`Self::panes`].
+    pub fn save<U>(&self, save: impl Fn(&T) -> U) -> (Saved<U>, usize) {
+        fn walk<T, U>(node: &Node<T>, save: &impl Fn(&T) -> U) -> Saved<U> {
+            match node {
+                Node::Pane(pane) => Saved::Pane {
+                    tabs: pane.tabs.iter().map(save).collect(),
+                    active: pane.active,
+                },
+                Node::Split(split) => Saved::Split {
+                    axis: split.axis,
+                    sizes: split.sizes.clone(),
+                    children: split.children.iter().map(|c| walk(c, save)).collect(),
+                },
+            }
+        }
+        let focus = self.focused().id;
+        let ix = self.panes().iter().position(|p| p.id == focus);
+        (walk(&self.root, &save), ix.unwrap_or(0))
+    }
+
+    /// Builds the tree again. `open` gives the tab of a saved tab, or None
+    /// when it cannot open now, such as when its receiver is not open. A
+    /// pane that is left without tabs closes, and its neighbors take its
+    /// space.
+    pub fn restore<U>(saved: &Saved<U>, focus: usize, open: impl Fn(&U) -> Option<T>) -> Self {
+        fn build<T, U>(
+            saved: &Saved<U>,
+            open: &impl Fn(&U) -> Option<T>,
+            next_id: &mut usize,
+        ) -> Node<T> {
+            let id = *next_id;
+            *next_id += 1;
+            match saved {
+                Saved::Pane { tabs, active } => {
+                    // The saved selection, or its neighbor when it is gone.
+                    let before = tabs[..(*active).min(tabs.len())]
+                        .iter()
+                        .filter(|tab| open(tab).is_some())
+                        .count();
+                    let tabs: Vec<T> = tabs.iter().filter_map(open).collect();
+                    let active = before.min(tabs.len().saturating_sub(1));
+                    Node::Pane(Pane { id, tabs, active })
+                }
+                Saved::Split {
+                    axis,
+                    sizes,
+                    children,
+                } => {
+                    let n = children.len();
+                    let total: f32 = sizes.iter().sum();
+                    let sizes = if sizes.len() == n && total > 0.0 {
+                        sizes.iter().map(|size| size / total).collect()
+                    } else {
+                        vec![1.0 / n.max(1) as f32; n]
+                    };
+                    let children = children.iter().map(|c| build(c, open, next_id)).collect();
+                    Node::Split(Split {
+                        id,
+                        axis: *axis,
+                        children,
+                        sizes,
+                    })
+                }
+            }
+        }
+        let mut next_id = 0;
+        let mut root = build(saved, &open, &mut next_id);
+        normalize(&mut root);
+        // A split without children, from a file that was edited by hand.
+        if matches!(&root, Node::Split(split) if split.children.is_empty()) {
+            return Self::default();
+        }
+        let mut this = Self {
+            root,
+            focus: 0,
+            zoomed: None,
+            next_id,
+        };
+        let panes = this.panes();
+        let focus = panes.get(focus).unwrap_or(&panes[0]).id;
+        let empty: Vec<PaneId> = panes
+            .iter()
+            .filter(|pane| pane.tabs.is_empty())
+            .map(|pane| pane.id)
+            .collect();
+        this.focus = focus;
+        for id in empty {
+            this.close_pane(id);
+        }
+        this
+    }
+
     /// Moves the divider before child `ix` of a split to `at`, a fraction
     /// of the split's length.
     pub fn resize(&mut self, split_id: usize, ix: usize, at: f32) {
@@ -708,7 +815,7 @@ fn placeholder<T>() -> Node<T> {
 
 #[cfg(test)]
 mod tests {
-    use super::{Axis, Node, Panes, Place, Side, drop_zone};
+    use super::{Axis, Node, Panes, Place, Saved, Side, drop_zone};
 
     /// A tab: a receiver number and a view.
     type Tab = (u8, &'static str);
@@ -972,5 +1079,50 @@ mod tests {
         assert_eq!(drop_zone(0.6, 0.8), Some(Side::Down));
         assert_eq!(drop_zone(0.5, 0.5), None);
         assert_eq!(drop_zone(0.26, 0.74), None);
+    }
+
+    #[test]
+    fn a_restored_tree_keeps_its_shape_and_closes_the_panes_it_cannot_fill() {
+        let mut panes = with(&[(1, "pvt"), (3, "sig"), (1, "sky")]);
+        let wanted = [(1, "sky"), (2, "sky"), (3, "sky"), (4, "sky")];
+        panes.compare(&wanted, |a, b| a.0 == b.0, false);
+        let Node::Split(outer) = panes.root() else {
+            panic!()
+        };
+        let top = outer.id;
+        panes.resize(top, 1, 0.7);
+        let rx3 = panes.panes()[2].id;
+        panes.set_focus(rx3);
+        let (saved, focus) = panes.save(|tab| *tab);
+        assert_eq!(focus, 2);
+
+        let all = Panes::restore(&saved, focus, |tab: &Tab| Some(*tab));
+        assert_eq!(shape(all.root()), "col[row[2,1],row[2,1]]");
+        assert_eq!(all.active_tab(), Some(&(3, "sky")));
+        let Node::Split(outer) = all.root() else {
+            panic!()
+        };
+        assert!((outer.sizes[0] - 0.7).abs() < 1e-6);
+
+        // Only rx1 and rx3 open again, and rx3's sky plot is not wanted:
+        // the panes of rx2 and rx4 close, and rx3's pane selects its other
+        // tab.
+        let some = Panes::restore(&saved, focus, |tab: &Tab| {
+            (tab.0 == 1 || *tab == (3, "sig")).then_some(*tab)
+        });
+        assert_eq!(shape(some.root()), "col[2,1]");
+        assert_eq!(some.active_tab(), Some(&(3, "sig")));
+
+        let none = Panes::restore(&saved, focus, |_: &Tab| None::<Tab>);
+        assert_eq!(shape(none.root()), "0");
+        let bad = Saved::<Tab>::Split {
+            axis: Axis::Row,
+            sizes: Vec::new(),
+            children: Vec::new(),
+        };
+        assert_eq!(
+            shape(Panes::restore(&bad, 0, |t: &Tab| Some(*t)).root()),
+            "0"
+        );
     }
 }

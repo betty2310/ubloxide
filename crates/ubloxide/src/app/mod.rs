@@ -3,6 +3,7 @@
 
 mod connect;
 mod empty_state;
+mod layout;
 mod message_setup;
 pub mod overview;
 mod panes;

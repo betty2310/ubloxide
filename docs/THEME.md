@@ -49,6 +49,13 @@ The window is laid out as in Zed:
   a receiver, and Earth, drawn in the theme colors behind a note and its
   actions. Use `empty_state::render` when a whole view has nothing to show.
 
+A moment after each change, the app saves the panes and their tabs in
+`settings.json` (`app/layout.rs`). Each tab names its receiver by its source: the file
+path, the serial port, or the TCP address. When a receiver with a saved
+source opens again, the saved panes come back with its tabs; the tabs of
+receivers that are not open are left out, and an empty pane closes. A run
+with `--panel` or `--bench` starts without the saved panes.
+
 The keys of the panes are Zed's. Cmd is Ctrl on Linux and Windows.
 
 | Action | Keys |

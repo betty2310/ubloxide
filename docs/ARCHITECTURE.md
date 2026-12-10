@@ -77,7 +77,7 @@ Shared files. Change them only in a small pull request of their own:
 `gnss-core/src/{lib,frame,ubx,ring,time}.rs`, `msg/mod.rs`, `msg/bytes.rs`,
 `state/mod.rs`, `gnss-link/src/{lib,receiver,task}.rs`, `source/mod.rs`,
 `source/tcp.rs`, `tasks/mod.rs`, `ubloxide/src/{main,cli}.rs`,
-`app/{mod,receiver,workspace,tab,panes,sidebar,status_bar,empty_state}.rs`,
+`app/{mod,receiver,workspace,tab,panes,layout,sidebar,status_bar,empty_state}.rs`,
 `panels/mod.rs`, `theme/`, `settings.rs`,
 `widgets/{mod,layout,format,paint,chart,sky_plot}.rs`, `harness/`, and
 `xtask/`.
