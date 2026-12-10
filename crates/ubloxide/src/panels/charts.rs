@@ -33,12 +33,11 @@ const SPANS: [(f64, &str); 4] = [
     (3600., "1 h"),
 ];
 const DEFAULT_SPAN_S: f64 = 300.;
-/// The height of one chart alone.
-const ONE_HEIGHT: f32 = 320.;
-/// In "All charts" the charts share the height of the panel, so that all
-/// of them show at once. Below this height for each chart, the panel
+/// A chart fills the height of its panel; in "All charts" the charts share
+/// it, so that all of them show at once. A chart alone thus fits a short
+/// pane, such as one of four. Below this height for each chart, the panel
 /// scrolls.
-const ALL_MIN_HEIGHT: f32 = 80.;
+const MIN_HEIGHT: f32 = 80.;
 /// A chart in "All charts" labels every second tick when it has more than
 /// this many, so that the labels do not touch.
 const ALL_MAX_TICKS: usize = 4;
@@ -229,14 +228,12 @@ fn section(kind: ChartKind, view: &View, cx: &App) -> Div {
                 now: view.now,
                 span_s: view.span_s,
             };
-            let chart = time_chart(chart, cx).w_full();
-            let chart = if view.all {
-                chart.flex_1().min_h(px(ALL_MIN_HEIGHT))
-            } else {
-                chart.h(px(ONE_HEIGHT))
-            };
+            let chart = time_chart(chart, cx)
+                .w_full()
+                .flex_1()
+                .min_h(px(MIN_HEIGHT));
             v_flex()
-                .when(view.all, |section| section.flex_1())
+                .flex_1()
                 .gap_1()
                 .child(
                     h_flex()
