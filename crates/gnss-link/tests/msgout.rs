@@ -31,6 +31,9 @@ struct TestReceiver {
     module: &'static str,
     ram: BTreeMap<u32, u8>,
     refuse_valset: bool,
+    /// A VALSET with one of these keys is refused, as the ZED-F9K with LAP
+    /// 1.50 refuses CFG-MSGOUT-UBX_RXM_RAWX.
+    refuse_keys: Vec<u32>,
     /// Items of a transaction that is not applied yet.
     pending: Vec<(u32, u8)>,
     /// The layers byte and transaction byte of each VALSET.
@@ -114,7 +117,9 @@ impl TestReceiver {
                     .map(|c| (u32::from_le_bytes(c[..4].try_into().unwrap()), c[4]))
                     .collect();
                 self.valsets.push((layers, transaction, items.len()));
-                let known = items.iter().all(|(key, _)| self.ram.contains_key(key));
+                let known = items
+                    .iter()
+                    .all(|(key, _)| self.ram.contains_key(key) && !self.refuse_keys.contains(key));
                 if self.refuse_valset || !known {
                     self.pending.clear();
                     out.extend(ack(false));
@@ -322,6 +327,56 @@ fn turns_all_f9k_messages_on_and_restores_them() {
     // 102 messages on 5 ports and 2 undocumented keys: 512 keys, exactly 8
     // pages, so the 9th poll of each read gets a NAK.
     turns_all_on_and_restores_when_the_recording_stops(Product::F9k, 96, 18);
+}
+
+#[test]
+fn a_refused_key_stays_off_and_the_others_turn_on() {
+    let rawx = cfg_keys::MSGOUT
+        .iter()
+        .find(|m| m.name == "UBX_RXM_RAWX")
+        .unwrap()
+        .key(Port::Usb);
+    let mut test_receiver = TestReceiver::new(Product::F9k);
+    test_receiver.refuse_keys = vec![rawx];
+    let receiver = Arc::new(Mutex::new(test_receiver));
+    let before = receiver.lock().unwrap().ram.clone();
+    let source = SourceSpec::Tcp {
+        address: serve(receiver.clone()),
+    };
+    let setup = MessageSetup::new(&SourceSpec::Serial {
+        port: "/dev/cu.usbmodem11301".into(),
+        baud: 38_400,
+    });
+    let handle = ReceiverHandle::spawn(ReceiverConfig::new(source), || {});
+
+    handle.send(setup.enable_all());
+    run_until(&handle, "the setup ends", |s| {
+        task_ended(s, "Turn on all messages").is_some_and(|state| {
+            assert_eq!(state, TaskState::Done);
+            true
+        })
+    });
+    let on = receiver.lock().unwrap().ram.clone();
+    for key in expected_on(Product::F9k, Port::Usb) {
+        let expected = if key == rawx { before[&key] } else { 1 };
+        assert_eq!(on[&key], expected, "{}", cfg_keys::key_name(key).unwrap());
+    }
+    let summary = setup.summary().unwrap();
+    assert!(
+        summary.starts_with("95 messages on (USB)")
+            && summary.ends_with("the receiver refused CFG-MSGOUT-UBX_RXM_RAWX_USB"),
+        "{summary}"
+    );
+
+    handle.send(setup.restore());
+    run_until(&handle, "the outputs are restored", |s| {
+        task_ended(s, "Restore output messages").is_some_and(|state| {
+            assert_eq!(state, TaskState::Done);
+            true
+        })
+    });
+    assert_eq!(receiver.lock().unwrap().ram, before);
+    handle.close();
 }
 
 #[test]

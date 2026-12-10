@@ -10,7 +10,9 @@
 //! 4. Set each UBX and NMEA key of the port to 1 (once per navigation epoch)
 //!    with CFG-VALSET, in one transaction, so the receiver applies all keys or
 //!    none. A key must be in the firmware's answer and in the profile: a key
-//!    that the profile does not know can be an undocumented output.
+//!    that the profile does not know can be an undocumented output. When the
+//!    receiver refuses the transaction, each key goes alone, and the keys it
+//!    refuses stay as they are.
 //! 5. Read the group again and check the new rates. The newest CFG-VALGET
 //!    answer on the connection then shows the rates in use, and the recorder
 //!    copies it to the start of the next file.
@@ -57,6 +59,8 @@ pub struct SavedOutputs {
     /// Keys of the CFG-MSGOUT group that the receiver has but no profile
     /// lists. They stay as they are.
     pub unknown: usize,
+    /// Keys that the receiver refused to set to 1. They stay as they are.
+    pub refused: Vec<u32>,
 }
 
 /// The saved output rates of one receiver. The tasks and the UI share it.
@@ -179,6 +183,14 @@ impl MessageSetup {
                 saved.unknown
             ));
         }
+        if !saved.refused.is_empty() {
+            let names: Vec<String> = saved
+                .refused
+                .iter()
+                .map(|&key| cfg_keys::key_name(key).unwrap_or(format!("{key:#010x}")))
+                .collect();
+            line.push_str(&format!(", the receiver refused {}", names.join(", ")));
+        }
         Some(line)
     }
 
@@ -202,11 +214,18 @@ impl MessageSetup {
 /// Sends a list of items with VALSET to the RAM layer, 64 items in each
 /// message, and waits for each ACK. More than one message makes one
 /// transaction.
+///
+/// The receiver refuses a whole message, or a whole transaction, for one
+/// key it does not take. The ZED-F9K with LAP 1.50 refuses
+/// CFG-MSGOUT-UBX_RXM_RAWX, for example. After a refusal the writer sends
+/// each item alone, keeps the refused ones in `refused`, and goes on.
 #[derive(Debug, Default)]
 struct Writer {
     batches: Vec<Vec<CfgItem>>,
     next: usize,
     sent_at: Duration,
+    one_by_one: bool,
+    refused: Vec<CfgItem>,
 }
 
 impl Writer {
@@ -219,6 +238,7 @@ impl Writer {
 
     fn send_next(&mut self, now: Duration, io: &mut dyn LinkIo) -> TaskState {
         let transaction = match (self.batches.len(), self.next) {
+            _ if self.one_by_one => Transaction::None,
             (1, _) => Transaction::None,
             (_, 0) => Transaction::Start,
             (len, next) if next + 1 == len => Transaction::Apply,
@@ -236,14 +256,35 @@ impl Writer {
             return TaskState::Running;
         };
         if ack.request != MessageKey::CFG_VALSET {
-            TaskState::Running
-        } else if !ack.accepted {
-            TaskState::Failed("The receiver refused the new output rates.".to_owned())
-        } else if self.next == self.batches.len() {
-            TaskState::Done
-        } else {
-            self.send_next(now, io)
+            return TaskState::Running;
         }
+        if !ack.accepted {
+            if self.one_by_one {
+                self.refused.push(self.batches[self.next - 1][0]);
+            } else {
+                // The receiver applied nothing. Try each item alone.
+                self.batches = self
+                    .batches
+                    .concat()
+                    .into_iter()
+                    .map(|item| vec![item])
+                    .collect();
+                self.next = 0;
+                self.one_by_one = true;
+                return self.send_next(now, io);
+            }
+        }
+        if self.next < self.batches.len() {
+            self.send_next(now, io)
+        } else if self.refused.len() == self.batches.len() {
+            TaskState::Failed("The receiver refused the new output rates.".to_owned())
+        } else {
+            TaskState::Done
+        }
+    }
+
+    fn was_refused(&self, key: u32) -> bool {
+        self.refused.iter().any(|item| item.key == key)
     }
 }
 
@@ -375,6 +416,7 @@ impl EnableAllMessages {
                     group,
                     changed,
                     unknown,
+                    refused: Vec::new(),
                 });
                 self.saved_here = true;
             }
@@ -430,7 +472,18 @@ impl EnableAllMessages {
                         .iter()
                         .flatten()
                         .map(|item| item.key)
+                        .filter(|&key| !writer.was_refused(key))
                         .collect();
+                    // A refused key keeps its value, so the restore leaves
+                    // it alone.
+                    if let Some(saved) = self.backup.lock().saved.as_mut() {
+                        saved.changed.retain(|item| !writer.was_refused(item.key));
+                        for item in &writer.refused {
+                            if !saved.refused.contains(&item.key) {
+                                saved.refused.push(item.key);
+                            }
+                        }
+                    }
                     self.saved_here = false;
                     self.poll_group(0, io)
                 }
@@ -530,7 +583,13 @@ impl LinkTask for RestoreMessages {
         match self.writer.on_frame(cx.msg, self.now, io) {
             TaskState::Done => {
                 self.backup.lock().saved = None;
-                TaskState::Done
+                match self.writer.refused.len() {
+                    0 => TaskState::Done,
+                    refused => TaskState::Failed(format!(
+                        "The receiver refused to restore {refused} output rates. A power cycle \
+                         restores them."
+                    )),
+                }
             }
             TaskState::Failed(why) => {
                 TaskState::Failed(format!("{why} A power cycle also restores them."))
