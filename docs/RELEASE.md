@@ -44,9 +44,12 @@ An AppImage is not built. It needs FUSE, which new Ubuntu releases do not
 install, and the app must still use the Vulkan driver of the system. Add one,
 or a `.deb`, when users ask for it.
 
-The icons in `packaging/icons/` come from `docs/design/app-icon.png`. After a
-change to the app icon, run `packaging/icons/make-icons.sh` on a Mac with
-ImageMagick and commit the results.
+The icons in `packaging/icons/` come from `docs/design/app-icon.png`. The
+Windows icon comes from `docs/design/app-icon-windows.png` and, up to 48 px,
+`docs/design/app-icon-windows-small.png`: the mascot with no tile, because
+Windows shows app icons with no background. After a change to the app icon,
+run `packaging/icons/make-icons.sh` on a Mac with ImageMagick and commit the
+results.
 
 ## Security warnings and code signing
 
