@@ -153,7 +153,7 @@ pub fn init(settings: Settings, cx: &mut App) {
 /// Shows the theme and the font of the [`Settings`] global. Call it again
 /// when the settings or the light or dark mode of the system change.
 pub fn apply(window: Option<&mut Window>, cx: &mut App) {
-    let settings = *cx.global::<Settings>();
+    let settings = cx.global::<Settings>().clone();
     let mode = match settings.theme {
         ThemeChoice::Light => ThemeMode::Light,
         ThemeChoice::Dark => ThemeMode::Dark,
@@ -163,21 +163,42 @@ pub fn apply(window: Option<&mut Window>, cx: &mut App) {
         },
     };
     Theme::change(mode, window, cx);
-    Theme::update(cx, |theme| match settings.font {
-        FontChoice::JetBrainsMono => {
-            theme.font_family = JETBRAINS_MONO.into();
-            theme.mono_font_family = JETBRAINS_MONO.into();
-        }
-        FontChoice::System => {
-            theme.font_family = ".SystemUIFont".into();
-            theme.mono_font_family = system_mono_font().into();
-        }
+    let (text, data): (SharedString, SharedString) = match settings.font {
+        FontChoice::JetBrainsMono => (JETBRAINS_MONO.into(), JETBRAINS_MONO.into()),
+        FontChoice::System => (".SystemUIFont".into(), system_mono_font().into()),
+        // Tables line up their digits only in a fixed-width font.
+        FontChoice::Family(family) if is_fixed_width(&family, cx) => (family.clone(), family),
+        FontChoice::Family(family) => (family, JETBRAINS_MONO.into()),
+    };
+    Theme::update(cx, |theme| {
+        theme.font_family = text;
+        theme.mono_font_family = data;
     });
     cx.set_global(if mode.is_dark() {
         Palette::dark()
     } else {
         Palette::light()
     });
+}
+
+/// The installed font families that the font menu offers after JetBrains
+/// Mono and the system font, by name. It leaves out the bundled font and the
+/// hidden families: macOS names its own UI fonts with a dot, and Windows
+/// names its vertical fonts with an at sign.
+pub fn installed_fonts(cx: &App) -> Vec<SharedString> {
+    cx.text_system()
+        .all_font_names()
+        .into_iter()
+        .filter(|name| name != JETBRAINS_MONO && !name.starts_with(['.', '@']))
+        .map(SharedString::from)
+        .collect()
+}
+
+fn is_fixed_width(family: &SharedString, cx: &App) -> bool {
+    let text = cx.text_system();
+    let id = text.resolve_font(&font(family.clone()));
+    let width = |ch| text.advance(id, px(16.), ch).ok().map(|size| size.width);
+    width('i').is_some() && width('i') == width('W')
 }
 
 fn system_mono_font() -> &'static str {

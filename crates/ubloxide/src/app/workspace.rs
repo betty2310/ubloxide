@@ -677,8 +677,8 @@ fn settings_menu(updater: Entity<Updater>) -> impl IntoElement {
         .small()
         .icon(IconName::Settings)
         .tooltip("Theme, font, and updates")
-        .dropdown_menu_with_anchor(Anchor::TopRight, move |menu: PopupMenu, _, cx| {
-            let current = *cx.global::<Settings>();
+        .dropdown_menu_with_anchor(Anchor::TopRight, move |menu: PopupMenu, window, cx| {
+            let current = cx.global::<Settings>().clone();
             let mut menu = menu.min_w(px(220.)).label("Theme");
             for choice in ThemeChoice::ALL {
                 menu = menu.item(
@@ -690,25 +690,46 @@ fn settings_menu(updater: Entity<Updater>) -> impl IntoElement {
                 );
             }
             menu = menu.separator().label("Font");
-            for choice in FontChoice::ALL {
+            for choice in FontChoice::NAMED {
                 menu = menu.item(
                     PopupMenuItem::new(choice.label())
                         .checked(current.font == choice)
                         .on_click(move |_, window, cx| {
+                            let choice = choice.clone();
                             change_settings(|settings| settings.font = choice, window, cx)
                         }),
                 );
             }
+            let other = match &current.font {
+                FontChoice::Family(family) => format!("Other font: {family}"),
+                _ => "Other font".into(),
+            };
+            // The submenu opens scrolled to the checked family.
+            menu = menu.submenu(other, window, cx, move |mut menu, _, cx| {
+                menu = menu.scrollable(true).min_w(px(220.));
+                for family in theme::installed_fonts(cx) {
+                    let choice = FontChoice::Family(family.clone());
+                    menu = menu.item(
+                        PopupMenuItem::new(family)
+                            .checked(current.font == choice)
+                            .on_click(move |_, window, cx| {
+                                let choice = choice.clone();
+                                change_settings(|settings| settings.font = choice, window, cx)
+                            }),
+                    );
+                }
+                menu
+            });
             update::menu_items(menu, &updater, cx)
         })
 }
 
 fn change_settings(edit: impl FnOnce(&mut Settings), window: &mut Window, cx: &mut App) {
-    let mut settings = *cx.global::<Settings>();
+    let mut settings = cx.global::<Settings>().clone();
     edit(&mut settings);
-    cx.set_global(settings);
     // Without the file the choice holds until the app quits.
     let _ = settings.save();
+    cx.set_global(settings);
     theme::apply(Some(window), cx);
 }
 

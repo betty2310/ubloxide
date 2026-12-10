@@ -5,7 +5,7 @@
 
 use std::path::PathBuf;
 
-use gpui_kit::Global;
+use gpui_kit::{Global, SharedString};
 use serde_json::{Value, json};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -17,16 +17,19 @@ pub enum ThemeChoice {
     Dark,
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub enum FontChoice {
     /// JetBrains Mono for all text. It comes with the app.
     #[default]
     JetBrainsMono,
     /// The font of the system for text, and its fixed-width font for data.
     System,
+    /// An installed font family for text. Data uses it too when it is
+    /// fixed-width, and JetBrains Mono when it is not.
+    Family(SharedString),
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Settings {
     pub theme: ThemeChoice,
     pub font: FontChoice,
@@ -55,20 +58,35 @@ impl ThemeChoice {
 }
 
 impl FontChoice {
-    pub const ALL: [Self; 2] = [Self::JetBrainsMono, Self::System];
+    /// The choices that the menu shows by name. The other fonts are in a
+    /// submenu.
+    pub const NAMED: [Self; 2] = [Self::JetBrainsMono, Self::System];
 
-    pub fn label(self) -> &'static str {
+    pub fn label(&self) -> &str {
         match self {
             Self::JetBrainsMono => "JetBrains Mono",
             Self::System => "System font",
+            Self::Family(family) => family,
         }
     }
 
-    fn key(self) -> &'static str {
+    /// The text in the file. A family is saved by its name.
+    fn key(&self) -> &str {
         match self {
             Self::JetBrainsMono => "jetbrains-mono",
             Self::System => "system",
+            Self::Family(family) => family,
         }
+    }
+
+    fn from_key(key: &str) -> Self {
+        Self::NAMED
+            .into_iter()
+            .find(|choice| choice.key() == key)
+            .unwrap_or_else(|| match key {
+                "" => Self::default(),
+                family => Self::Family(SharedString::new(family)),
+            })
     }
 }
 
@@ -98,14 +116,11 @@ impl Settings {
                 .into_iter()
                 .find(|choice| choice.key() == text_of("theme"))
                 .unwrap_or_default(),
-            font: FontChoice::ALL
-                .into_iter()
-                .find(|choice| choice.key() == text_of("font"))
-                .unwrap_or_default(),
+            font: FontChoice::from_key(text_of("font")),
         }
     }
 
-    fn to_value(self) -> Value {
+    fn to_value(&self) -> Value {
         json!({ "theme": self.theme.key(), "font": self.font.key() })
     }
 }
@@ -180,8 +195,14 @@ mod tests {
         };
         assert_eq!(Settings::from_json(&chosen.to_value().to_string()), chosen);
 
-        let partly = Settings::from_json(r#"{ "theme": "dark", "font": "Comic Sans" }"#);
-        assert_eq!(partly.theme, ThemeChoice::Dark);
+        let family = Settings {
+            theme: ThemeChoice::Dark,
+            font: FontChoice::Family("Comic Sans MS".into()),
+        };
+        assert_eq!(Settings::from_json(&family.to_value().to_string()), family);
+
+        let partly = Settings::from_json(r#"{ "theme": "sepia", "font": 12 }"#);
+        assert_eq!(partly.theme, ThemeChoice::System);
         assert_eq!(partly.font, FontChoice::JetBrainsMono);
         assert_eq!(Settings::from_json("not json"), Settings::default());
     }
