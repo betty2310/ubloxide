@@ -27,6 +27,7 @@ use super::panes::{PaneId, Panes, Place, Side};
 use super::receiver::Receiver;
 use super::recording::{self, ToggleRecording};
 use super::tab::{self, DropHint, Mode, OpenReceiver, OpenTab};
+use super::update::{self, Updater};
 use super::{empty_state, sidebar, status_bar};
 use crate::cli::Options;
 use crate::harness::Bench;
@@ -68,8 +69,11 @@ pub struct Workspace {
     /// recording strip of the title bar.
     recording_since: Option<Instant>,
     bench: Option<Bench>,
+    /// Checks for a newer release and shows it in the title bar.
+    updater: Entity<Updater>,
     icon: Arc<Image>,
     _appearance: Subscription,
+    _updater: Subscription,
 }
 
 impl Workspace {
@@ -79,6 +83,8 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
+        // A measurement must not use the network.
+        let updater = cx.new(|cx| Updater::new(options.bench.is_none(), cx));
         let mut this = Self {
             open: Vec::new(),
             active: 0,
@@ -104,6 +110,8 @@ impl Workspace {
             notice: None,
             recording_since: None,
             bench: None,
+            _updater: cx.observe(&updater, |_, _, cx| cx.notify()),
+            updater,
             icon: Arc::new(Image::from_bytes(ImageFormat::Png, APP_ICON.to_vec())),
             // Follow the light or dark mode of the system when the settings
             // say so.
@@ -639,14 +647,14 @@ impl Workspace {
     }
 }
 
-/// The menu of the theme and the font.
-fn settings_menu() -> impl IntoElement {
+/// The menu of the theme, the font, and the updates.
+fn settings_menu(updater: Entity<Updater>) -> impl IntoElement {
     Button::new("settings")
         .ghost()
         .small()
         .icon(IconName::Settings)
-        .tooltip("Theme and font")
-        .dropdown_menu_with_anchor(Anchor::TopRight, |menu: PopupMenu, _, cx| {
+        .tooltip("Theme, font, and updates")
+        .dropdown_menu_with_anchor(Anchor::TopRight, move |menu: PopupMenu, _, cx| {
             let current = *cx.global::<Settings>();
             let mut menu = menu.min_w(px(220.)).label("Theme");
             for choice in ThemeChoice::ALL {
@@ -668,7 +676,7 @@ fn settings_menu() -> impl IntoElement {
                         }),
                 );
             }
-            menu
+            update::menu_items(menu, &updater, cx)
         })
 }
 
@@ -854,7 +862,8 @@ impl Render for Workspace {
                                 .on_click(cx.listener(|this, _, _, cx| this.open_files(cx))),
                         )
                         .child(record)
-                        .child(settings_menu()),
+                        .children(update::title_bar_item(&self.updater, cx))
+                        .child(settings_menu(self.updater.clone())),
                 ),
         );
 
