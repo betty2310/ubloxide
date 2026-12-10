@@ -1,9 +1,11 @@
 # How a panel uses the theme
 
 ubloxide uses Zed's One Dark and One Light colors and JetBrains Mono for all
-text. The user picks light, dark, or "same as the system", and JetBrains Mono
-or the system font, in the gear menu at the right of the title bar. The
-choice is saved in `settings.json` in the config folder of the system.
+text. Windows draws text thinner than macOS, so on Windows the text that
+asks for Regular shows in Medium. The user picks light, dark, or "same as
+the system", and JetBrains Mono or the system font, in the gear menu at the
+right of the title bar. The choice is saved in `settings.json` in the config
+folder of the system.
 
 A panel follows the theme when it takes every color, font, and size from the
 theme. Then it looks right in light and dark mode and with either font, and
