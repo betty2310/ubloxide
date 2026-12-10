@@ -20,7 +20,12 @@ use crate::settings::{FontChoice, Settings, ThemeChoice};
 /// ligatures, so `->` and `!=` in data stay as typed.
 pub const JETBRAINS_MONO: &str = "JetBrains Mono NL";
 
-const FONTS: [&[u8]; 4] = [
+/// The weights of the bundled font. Windows draws text thinner than macOS,
+/// so on Windows the app leaves out Regular. DirectWrite then gives text
+/// that asks for Regular the nearest weight that it has, Medium. Medium,
+/// SemiBold, and Bold stay as they are.
+const FONTS: &[&[u8]] = &[
+    #[cfg(not(target_os = "windows"))]
     include_bytes!("../../assets/fonts/JetBrainsMonoNL-Regular.ttf"),
     include_bytes!("../../assets/fonts/JetBrainsMonoNL-Medium.ttf"),
     include_bytes!("../../assets/fonts/JetBrainsMonoNL-SemiBold.ttf"),
