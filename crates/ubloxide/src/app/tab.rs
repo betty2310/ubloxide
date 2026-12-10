@@ -434,6 +434,8 @@ fn divider(split: usize, ix: usize, row: bool, at: f32, color: Hsla) -> AnyEleme
         .on_drag(DraggedDivider { split, ix }, |_, _, _, cx| {
             cx.new(|_| EmptyView)
         });
+    // The line covers the first pixel of the next pane, where the left
+    // border of its selected first tab is, so the two show as one line.
     let line = div().bg(color);
     if row {
         handle
@@ -442,6 +444,8 @@ fn divider(split: usize, ix: usize, row: bool, at: f32, color: Hsla) -> AnyEleme
             .left(relative(at))
             .ml(px(-GRIP / 2.))
             .w(px(GRIP))
+            .pl(px(GRIP / 2.))
+            .justify_start()
             .cursor_col_resize()
             .child(line.w(px(1.)).h_full())
             .into_any_element()
@@ -452,6 +456,8 @@ fn divider(split: usize, ix: usize, row: bool, at: f32, color: Hsla) -> AnyEleme
             .top(relative(at))
             .mt(px(-GRIP / 2.))
             .h(px(GRIP))
+            .pt(px(GRIP / 2.))
+            .items_start()
             .cursor_row_resize()
             .child(line.h(px(1.)).w_full())
             .into_any_element()
@@ -500,8 +506,14 @@ fn render_pane(
             .child(close);
         let mode = Mode::of(owner.receiver.read(cx));
         let item = Tab::new()
-            // The tab puts no space before its prefix.
-            .prefix(div().pl_2p5().child(receiver_orb(color, mode, cx)))
+            // The tab puts no space before its prefix, and pads its label
+            // by 12 px after a gap of 4 px. The orb gets 10 px on each side.
+            .prefix(
+                div()
+                    .pl_2p5()
+                    .mr(px(-6.))
+                    .child(receiver_orb(color, mode, cx)),
+            )
             .label(tab.panel.title())
             .suffix(suffix)
             .on_drag(tab.clone(), move |tab, _, _, cx| {

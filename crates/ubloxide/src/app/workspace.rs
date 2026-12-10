@@ -915,12 +915,33 @@ impl Render for Workspace {
                 self.focus_handle.clone(),
                 cx,
             );
+            // The main area starts under the sidebar's edge, and the edge
+            // is drawn over it. A selected first tab has a left border, and
+            // beside the edge it showed as a line of 2 px.
+            let edge = sidebar.is_some().then(|| {
+                div()
+                    .absolute()
+                    .top_0()
+                    .bottom_0()
+                    .left(sidebar::WIDTH - px(1.))
+                    .w(px(1.))
+                    .bg(cx.theme().sidebar_border)
+            });
             Some(
                 h_flex()
+                    .relative()
                     .flex_1()
                     .min_h_0()
                     .children(sidebar)
-                    .child(div().flex_1().min_w_0().h_full().child(main)),
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .h_full()
+                            .when(edge.is_some(), |main| main.ml(px(-1.)))
+                            .child(main),
+                    )
+                    .children(edge),
             )
         };
         let body = match body {
