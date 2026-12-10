@@ -317,12 +317,14 @@ struct Frame {
     hint: DropHint,
     dragging: bool,
     action_context: FocusHandle,
+    tab_scroll: HashMap<PaneId, ScrollHandle>,
 }
 
 /// The panes and the replay bar of the receiver of the focused pane.
 pub fn render(
     open: &mut [OpenReceiver],
     panes: &Panes<OpenTab>,
+    tab_scroll: &HashMap<PaneId, ScrollHandle>,
     hint: DropHint,
     action_context: FocusHandle,
     cx: &mut Context<Workspace>,
@@ -336,6 +338,7 @@ pub fn render(
         hint,
         dragging: cx.has_active_drag(),
         action_context,
+        tab_scroll: tab_scroll.clone(),
     };
     let tree = match panes.zoomed() {
         Some(pane) => render_pane(open, pane, &frame, cx),
@@ -547,7 +550,11 @@ fn render_pane(
                 })),
         )
         .suffix(pane_buttons(id, selected, frame, cx))
-        .on_click(cx.listener(move |this, ix: &usize, _, cx| this.select_tab(id, *ix, cx)));
+        .on_click(cx.listener(move |this, ix: &usize, _, cx| this.click_tab(id, *ix, cx)));
+    let tab_bar = match frame.tab_scroll.get(&id) {
+        Some(scroll) => tab_bar.track_scroll(scroll),
+        None => tab_bar,
+    };
 
     let content = match pane.active_tab() {
         Some(tab) => match find(&tab.receiver, open) {

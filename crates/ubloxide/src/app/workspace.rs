@@ -3,6 +3,7 @@
 //! each receiver, the panes of the main area with their tabs, and the status
 //! bar.
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -47,6 +48,8 @@ pub struct Workspace {
     panes: Panes<OpenTab>,
     /// Where a dragged tab lands if it is dropped now.
     drop_hint: DropHint,
+    /// The scroll of the tab bar of each pane.
+    tab_scroll: HashMap<PaneId, ScrollHandle>,
     /// Holds the key focus, so that the keys of the panes work.
     focus_handle: FocusHandle,
     /// The panes of the last run. Each receiver that opens with a saved
@@ -90,6 +93,7 @@ impl Workspace {
             active: 0,
             panes: Panes::default(),
             drop_hint: None,
+            tab_scroll: HashMap::new(),
             focus_handle: cx.focus_handle(),
             // A measurement and a run that names its first panel or asks for
             // Compare show what the command line asks for, not the last
@@ -268,7 +272,19 @@ impl Workspace {
 
     /// Makes the receiver of the focused tab the receiver on screen, and
     /// draws again.
+    /// Scrolls the tab bar of the focused pane so that its selected tab
+    /// shows, such as a tab that the sidebar opened at the end of the bar.
     fn after_pane_change(&mut self, cx: &mut Context<Self>) {
+        let pane = self.panes.focused();
+        let scroll = self.tab_scroll.entry(pane.id).or_default();
+        scroll.scroll_to_item(pane.active);
+        self.after_focus_change(cx);
+    }
+
+    /// As `after_pane_change`, but leaves the tab bars where they are. A
+    /// press in a pane focuses it, and a tab that moved under the pointer
+    /// would then take the click.
+    fn after_focus_change(&mut self, cx: &mut Context<Self>) {
         let receiver = self.active_tab().map(|tab| tab.receiver.clone());
         if let Some(ix) = receiver.and_then(|receiver| self.position(&receiver)) {
             self.active = ix;
@@ -297,6 +313,13 @@ impl Workspace {
         self.after_pane_change(cx);
     }
 
+    /// A click on a tab. The tab bar scrolls a clicked tab into view by
+    /// itself.
+    pub fn click_tab(&mut self, pane: PaneId, ix: usize, cx: &mut Context<Self>) {
+        self.panes.select(pane, ix);
+        self.after_focus_change(cx);
+    }
+
     pub fn close_tab(&mut self, pane: PaneId, ix: usize, cx: &mut Context<Self>) {
         if let Some(tab) = self.panes.close_tab(pane, ix) {
             self.forget(&tab);
@@ -323,7 +346,7 @@ impl Workspace {
     pub fn focus_pane(&mut self, pane: PaneId, cx: &mut Context<Self>) {
         if self.panes.focused().id != pane {
             self.panes.set_focus(pane);
-            self.after_pane_change(cx);
+            self.after_focus_change(cx);
         }
     }
 
@@ -879,9 +902,15 @@ impl Render for Workspace {
             let sidebar = self
                 .sidebar_open
                 .then(|| sidebar::render(&self.open, self.active_tab(), &shown, cx));
+            let ids: Vec<PaneId> = self.panes.panes().iter().map(|pane| pane.id).collect();
+            self.tab_scroll.retain(|id, _| ids.contains(id));
+            for id in ids {
+                self.tab_scroll.entry(id).or_default();
+            }
             let main = tab::render(
                 &mut self.open,
                 &self.panes,
+                &self.tab_scroll,
                 self.drop_hint,
                 self.focus_handle.clone(),
                 cx,
