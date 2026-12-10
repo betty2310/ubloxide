@@ -108,6 +108,15 @@ impl MessageKey {
             (0x10, 0x15) => "ESF-INS",
             (0x0D, 0x03) => "TIM-TM2",
             (0x0D, 0x06) => "TIM-VRFY",
+            // A ZED-F9P with HPG 1.51 sends these by default on USB.
+            (0x01, 0x39) => "NAV-GEOFENCE",
+            (0x01, 0x42) => "NAV-SLAS",
+            (0x01, 0x62) => "NAV-PL",
+            (0x01, 0x64) => "NAV-TIMETRUSTED",
+            (0x27, 0x0A) => "SEC-OSNMA",
+            // The interface description does not list this message. The
+            // name comes from its output key, CFG-MSGOUT-UBX_DBG_31.
+            (0x0C, 0x31) => "DBG-31",
             _ => return None,
         };
         Some(name)
