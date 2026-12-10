@@ -203,6 +203,8 @@ const LABEL_CHAR_WIDTH: f32 = LABEL_SIZE * 0.62;
 const LABEL_HEIGHT: f32 = 14.;
 /// The space between a dot and the label at its side.
 const LABEL_GAP: f32 = 3.;
+/// The least space around a label, so that two labels do not touch.
+const LABEL_SPACE: f32 = 2.;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Rect {
@@ -222,9 +224,9 @@ impl Rect {
 
 /// Where to draw the label of each dot, as the middle of its left edge.
 /// Satellites close together in the sky have dots close together, so a
-/// label goes to the first place around its dot that covers no dot and no
-/// earlier label: right, left, above, below, then the four corners. When
-/// no place is free, it goes where it covers the least.
+/// label goes to the first place around its dot that keeps 2 px away from
+/// every dot and every earlier label: right, left, above, below, then the
+/// four corners. When no place is free, it goes where it covers the least.
 fn place_labels(dots: &[(f32, f32)], widths: &[f32]) -> Vec<(f32, f32)> {
     // A used dot has a radius of DOT_RADIUS + 1.
     let reach = DOT_RADIUS + 1.;
@@ -240,16 +242,20 @@ fn place_labels(dots: &[(f32, f32)], widths: &[f32]) -> Vec<(f32, f32)> {
         .collect();
     let mut places = Vec::with_capacity(dots.len());
     for (&(x, y), &width) in dots.iter().zip(widths) {
-        let (side, up) = (reach + LABEL_GAP, reach + half);
+        let (side, up, corner) = (
+            reach + LABEL_GAP,
+            reach + half + LABEL_SPACE,
+            reach + LABEL_SPACE,
+        );
         let candidates = [
             (x + side, y),
             (x - side - width, y),
             (x - width / 2., y - up),
             (x - width / 2., y + up),
-            (x + reach, y - up),
-            (x - reach - width, y - up),
-            (x + reach, y + up),
-            (x - reach - width, y + up),
+            (x + corner, y - up),
+            (x - corner - width, y - up),
+            (x + corner, y + up),
+            (x - corner - width, y + up),
         ];
         let rect = |(left, middle): (f32, f32)| Rect {
             left,
@@ -259,6 +265,12 @@ fn place_labels(dots: &[(f32, f32)], widths: &[f32]) -> Vec<(f32, f32)> {
         };
         let cost = |place: (f32, f32)| -> f32 {
             let rect = rect(place);
+            let rect = Rect {
+                left: rect.left - LABEL_SPACE,
+                top: rect.top - LABEL_SPACE,
+                right: rect.right + LABEL_SPACE,
+                bottom: rect.bottom + LABEL_SPACE,
+            };
             taken.iter().map(|other| rect.overlap(other)).sum()
         };
         let best = candidates
@@ -311,9 +323,10 @@ pub fn sky_legend(satellites: &[SkySat], cx: &App) -> impl IntoElement + use<> {
 mod tests {
     use super::place_labels;
 
-    /// The box of a label drawn at `(left, middle)`, 14 px high.
+    /// The box of a label drawn at `(left, middle)`, 14 px high, with the
+    /// 2 px of space that it keeps around it.
     fn label_box((left, middle): (f32, f32), width: f32) -> [f32; 4] {
-        [left, middle - 7., left + width, middle + 7.]
+        [left - 2., middle - 9., left + width + 2., middle + 9.]
     }
 
     fn overlaps(a: [f32; 4], b: [f32; 4]) -> bool {
@@ -327,7 +340,7 @@ mod tests {
     }
 
     #[test]
-    fn labels_of_satellites_close_together_do_not_cover_each_other_or_a_dot() {
+    fn labels_of_satellites_close_together_keep_away_from_each_other_and_the_dots() {
         // G10 and G16 of the ZED-F9P run, 1 px apart, and a third dot
         // just below them.
         let dots = [(300., 200.), (301., 201.), (300., 210.)];
