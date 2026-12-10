@@ -1,6 +1,7 @@
-//! The choices of the user that last from one run to the next: the theme
-//! and the font. They are in `settings.json` in the config folder of the
-//! system, such as `~/Library/Application Support/ubloxide` on macOS.
+//! The choices of the user that last from one run to the next: the theme,
+//! the font, and the layout of the panes. They are in `settings.json` in the
+//! config folder of the system, such as `~/Library/Application
+//! Support/ubloxide` on macOS.
 
 use std::path::PathBuf;
 
@@ -84,11 +85,7 @@ impl Settings {
     /// Writes the settings. A failure only loses the choice for the next
     /// run, so the caller can ignore it.
     pub fn save(&self) -> std::io::Result<()> {
-        let path = path().ok_or(std::io::ErrorKind::NotFound)?;
-        if let Some(folder) = path.parent() {
-            std::fs::create_dir_all(folder)?;
-        }
-        std::fs::write(path, self.to_json())
+        write(self.to_value())
     }
 
     /// Reads what it knows and keeps the default for each value that is
@@ -108,10 +105,44 @@ impl Settings {
         }
     }
 
-    fn to_json(self) -> String {
-        let value = json!({ "theme": self.theme.key(), "font": self.font.key() });
-        format!("{value:#}\n")
+    fn to_value(self) -> Value {
+        json!({ "theme": self.theme.key(), "font": self.font.key() })
     }
+}
+
+/// The saved layout of the panes, as `app/layout.rs` wrote it.
+pub fn load_layout() -> Option<Value> {
+    read().get("layout").cloned()
+}
+
+/// Saves the layout of the panes. A failure only loses the layout for the
+/// next run, so the caller can ignore it.
+pub fn save_layout(layout: Value) -> std::io::Result<()> {
+    write(json!({ "layout": layout }))
+}
+
+/// The file as an object; an empty one when there is no file or it is not
+/// valid.
+fn read() -> Value {
+    path()
+        .and_then(|path| std::fs::read_to_string(path).ok())
+        .and_then(|text| serde_json::from_str(&text).ok())
+        .filter(Value::is_object)
+        .unwrap_or_else(|| json!({}))
+}
+
+/// Writes the keys of `values` and keeps the other keys of the file, so the
+/// theme and the layout do not overwrite each other.
+fn write(values: Value) -> std::io::Result<()> {
+    let path = path().ok_or(std::io::ErrorKind::NotFound)?;
+    let mut file = read();
+    if let (Some(file), Value::Object(values)) = (file.as_object_mut(), values) {
+        file.extend(values);
+    }
+    if let Some(folder) = path.parent() {
+        std::fs::create_dir_all(folder)?;
+    }
+    std::fs::write(path, format!("{file:#}\n"))
 }
 
 fn path() -> Option<PathBuf> {
@@ -136,7 +167,7 @@ mod tests {
             theme: ThemeChoice::Light,
             font: FontChoice::System,
         };
-        assert_eq!(Settings::from_json(&chosen.to_json()), chosen);
+        assert_eq!(Settings::from_json(&chosen.to_value().to_string()), chosen);
 
         let partly = Settings::from_json(r#"{ "theme": "dark", "font": "Comic Sans" }"#);
         assert_eq!(partly.theme, ThemeChoice::Dark);

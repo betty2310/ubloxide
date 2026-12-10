@@ -5,7 +5,7 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use gnss_link::session::{self, Session};
 use gnss_link::source;
@@ -20,6 +20,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use super::connect;
+use super::layout::{self, SavedLayout};
 use super::message_setup::{AllMessagesOn, IdentifyReceiver, ReceiverSetup, RestoreMessages};
 use super::overview::{self, Summary};
 use super::panes::{PaneId, Panes, Place, Side};
@@ -30,7 +31,7 @@ use super::{empty_state, sidebar, status_bar};
 use crate::cli::Options;
 use crate::harness::Bench;
 use crate::panels::PanelId;
-use crate::settings::{FontChoice, Settings, ThemeChoice};
+use crate::settings::{self, FontChoice, Settings, ThemeChoice};
 use crate::theme::{self, palette};
 use crate::widgets::format::byte_count;
 use crate::widgets::layout::chip;
@@ -48,6 +49,14 @@ pub struct Workspace {
     drop_hint: DropHint,
     /// Holds the key focus, so that the keys of the panes work.
     focus_handle: FocusHandle,
+    /// The panes of the last run. Each receiver that opens with a saved
+    /// source gets its saved tabs back.
+    saved_layout: Option<SavedLayout>,
+    /// Saves the panes after a change. A measurement saves nothing.
+    saves_layout: bool,
+    /// Saves the panes a moment after the newest change, so that a drag of
+    /// a divider writes the file once.
+    save_layout_soon: Option<Task<()>>,
     /// The color of the next receiver that opens.
     next_color: usize,
     first_panel: PanelId,
@@ -77,6 +86,14 @@ impl Workspace {
             panes: Panes::default(),
             drop_hint: None,
             focus_handle: cx.focus_handle(),
+            // A measurement and a run that names its first panel show what
+            // the command line asks for, not the last layout.
+            saved_layout: (options.bench.is_none() && options.panel.is_none())
+                .then(settings::load_layout)
+                .flatten()
+                .and_then(|value| SavedLayout::from_json(&value)),
+            saves_layout: options.bench.is_none(),
+            save_layout_soon: None,
             next_color: 0,
             first_panel: options.panel.clone().unwrap_or(PanelId::Pvt),
             record_root: options
@@ -133,7 +150,82 @@ impl Workspace {
         self.open
             .push(OpenReceiver::new(receiver.clone(), self.next_color, cx));
         self.next_color += 1;
-        self.open_tab(receiver, self.first_panel.clone(), cx);
+        if !self.restore_layout(&receiver, cx) {
+            self.open_tab(receiver, self.first_panel.clone(), cx);
+        }
+    }
+
+    /// Each open receiver with the name of its source.
+    fn source_keys(&self, cx: &App) -> Vec<(Entity<Receiver>, String)> {
+        self.receivers()
+            .into_iter()
+            .map(|receiver| {
+                let key = layout::source_key(receiver.read(cx).source());
+                (receiver, key)
+            })
+            .collect()
+    }
+
+    /// Brings back the saved panes when they have tabs of `receiver`. The
+    /// open tabs that the saved panes do not have go into the focused pane.
+    /// Returns whether it did.
+    fn restore_layout(&mut self, receiver: &Entity<Receiver>, cx: &mut Context<Self>) -> bool {
+        let Some(saved) = &self.saved_layout else {
+            return false;
+        };
+        let Some(mut panes) = saved.restore(&self.source_keys(cx)) else {
+            return false;
+        };
+        let has_receiver = panes
+            .panes()
+            .iter()
+            .any(|pane| pane.tabs.iter().any(|tab| tab.receiver == *receiver));
+        if !has_receiver {
+            return false;
+        }
+        let open: Vec<OpenTab> = self
+            .panes
+            .panes()
+            .iter()
+            .flat_map(|pane| pane.tabs.clone())
+            .collect();
+        for tab in open {
+            if panes.find(&tab).is_none() {
+                panes.open(tab);
+            }
+        }
+        self.panes = panes;
+        self.after_pane_change(cx);
+        // A restore is not a change of the user: when only some of the
+        // saved receivers open, the saved layout keeps the others.
+        self.save_layout_soon = None;
+        true
+    }
+
+    /// Saves the panes half a second after the newest change. Closing the
+    /// window drops the workspace before the app quits, so it cannot save
+    /// then.
+    fn layout_changed(&mut self, cx: &mut Context<Self>) {
+        if !self.saves_layout {
+            return;
+        }
+        self.save_layout_soon = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor()
+                .timer(Duration::from_millis(500))
+                .await;
+            let _ = this.update(cx, |this, cx| this.save_layout(cx));
+        }));
+    }
+
+    /// Saves the panes for the next run. With no receiver open, the saved
+    /// layout stays as it is.
+    fn save_layout(&self, cx: &App) {
+        if self.open.is_empty() {
+            return;
+        }
+        let layout = SavedLayout::capture(&self.panes, &self.source_keys(cx));
+        // Without the file the layout holds until the app quits.
+        let _ = settings::save_layout(layout.to_json());
     }
 
     pub fn receivers(&self) -> Vec<Entity<Receiver>> {
@@ -162,6 +254,7 @@ impl Workspace {
             self.active = ix;
         }
         self.active = self.active.min(self.open.len().saturating_sub(1));
+        self.layout_changed(cx);
         cx.notify();
     }
 
@@ -296,6 +389,7 @@ impl Workspace {
 
     pub fn resize_split(&mut self, split: usize, ix: usize, at: f32, cx: &mut Context<Self>) {
         self.panes.resize(split, ix, at);
+        self.layout_changed(cx);
         cx.notify();
     }
 
