@@ -506,8 +506,14 @@ fn render_pane(
             .child(close);
         let mode = Mode::of(owner.receiver.read(cx));
         let item = Tab::new()
-            // The tab puts no space before its prefix.
-            .prefix(div().pl_2p5().child(receiver_orb(color, mode, cx)))
+            // The tab puts no space before its prefix, and pads its label
+            // by 12 px after a gap of 4 px. The orb gets 10 px on each side.
+            .prefix(
+                div()
+                    .pl_2p5()
+                    .mr(px(-6.))
+                    .child(receiver_orb(color, mode, cx)),
+            )
             .label(tab.panel.title())
             .suffix(suffix)
             .on_drag(tab.clone(), move |tab, _, _, cx| {
