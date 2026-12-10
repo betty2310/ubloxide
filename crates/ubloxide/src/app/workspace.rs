@@ -128,6 +128,15 @@ impl Workspace {
         if options.compare {
             this.compare(cx);
         }
+        // Cmd-Q quits with the window open, so a change of the last half
+        // second is still waiting to be saved.
+        cx.on_app_quit(|this: &mut Self, cx| {
+            if this.save_layout_soon.take().is_some() {
+                this.save_layout(cx);
+            }
+            async {}
+        })
+        .detach();
         window.focus(&this.focus_handle, cx);
         this.bench = options
             .bench
