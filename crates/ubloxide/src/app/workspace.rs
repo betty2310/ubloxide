@@ -26,7 +26,7 @@ use super::overview::{self, Summary};
 use super::panes::{PaneId, Panes, Place, Side};
 use super::receiver::Receiver;
 use super::recording::{self, ToggleRecording};
-use super::tab::{self, DropHint, OpenReceiver, OpenTab};
+use super::tab::{self, DropHint, Mode, OpenReceiver, OpenTab};
 use super::{empty_state, sidebar, status_bar};
 use crate::cli::Options;
 use crate::harness::Bench;
@@ -34,7 +34,6 @@ use crate::panels::PanelId;
 use crate::settings::{self, FontChoice, Settings, ThemeChoice};
 use crate::theme::{self, palette};
 use crate::widgets::format::byte_count;
-use crate::widgets::layout::chip;
 
 const APP_ICON: &[u8] = include_bytes!("../../assets/app-icon-64.png");
 
@@ -557,37 +556,34 @@ impl Workspace {
     /// The button that names the receiver on screen and opens the list of
     /// receivers and the ways to add one.
     fn receiver_picker(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let receivers: Vec<(SharedString, Option<SharedString>, Summary, bool)> = self
-            .receivers()
+        let receivers: Vec<(SharedString, Option<SharedString>, Summary, Hsla, Mode)> = self
+            .open
             .iter()
-            .map(|receiver| {
-                let receiver = receiver.read(cx);
+            .map(|open| {
+                let color = open.color(cx);
+                let receiver = open.receiver().read(cx);
                 let summary = overview::summarize(receiver.snapshot());
-                let live = receiver.source().is_live();
-                (receiver.label(), connect::identity(receiver), summary, live)
+                let mode = Mode::of(receiver);
+                (
+                    receiver.label(),
+                    connect::identity(receiver),
+                    summary,
+                    color,
+                    mode,
+                )
             })
             .collect();
         let active = self.active;
-        let color = self.open.get(active).map(|open| open.color(cx));
         let theme = cx.theme();
         let muted = theme.muted_foreground;
 
         let button = Button::new("receiver-picker").ghost().small();
         let button = match receivers.get(active) {
-            Some((label, identity, summary, live)) => {
-                // The recording strip next to the picker shows REC.
-                let summary = Summary {
-                    recording: false,
-                    ..summary.clone()
-                };
-                button
-                    .children(color.map(tab::color_mark))
-                    .child(dot(fix_color(&summary, cx)))
-                    .child(label.clone())
-                    .children(identity.clone().map(|identity| device_text(identity, cx)))
-                    .child(mode_chip(*live, cx))
-                    .child(overview::badges(&summary, cx))
-            }
+            Some((label, identity, summary, color, mode)) => button
+                .child(tab::receiver_orb(*color, *mode, cx))
+                .child(label.clone())
+                .children(identity.clone().map(|identity| device_text(identity, cx)))
+                .child(overview::badges("picker-marks", summary, cx)),
             None => button.child(div().text_color(muted).child("No receiver")),
         };
         let button = button.child(
@@ -605,19 +601,18 @@ impl Workspace {
                 }
             };
             let mut menu = menu.min_w(px(300.)).label("Receivers");
-            for (ix, (label, identity, summary, live)) in receivers.iter().enumerate() {
+            for (ix, (label, identity, summary, color, mode)) in receivers.iter().enumerate() {
                 let (label, identity) = (label.clone(), identity.clone());
-                let (summary, live) = (summary.clone(), *live);
+                let (summary, color, mode) = (summary.clone(), *color, *mode);
                 let workspace = workspace.clone();
                 menu = menu.item(
                     PopupMenuItem::element(move |_, cx| {
                         h_flex()
                             .gap_2()
-                            .child(dot(fix_color(&summary, cx)))
+                            .child(tab::receiver_orb(color, mode, cx))
                             .child(label.clone())
                             .children(identity.clone().map(|identity| device_text(identity, cx)))
-                            .child(mode_chip(live, cx))
-                            .child(overview::badges(&summary, cx))
+                            .child(overview::badges(("menu-marks", ix), &summary, cx))
                     })
                     .checked(ix == active)
                     .on_click(move |_, _, cx| {
@@ -697,16 +692,6 @@ pub fn device_text(identity: SharedString, cx: &App) -> Div {
         .child(identity)
 }
 
-/// Says whether a receiver is a live port or the replay of a file.
-pub fn mode_chip(live: bool, cx: &App) -> Div {
-    let theme = cx.theme();
-    if live {
-        chip("Live", theme.success)
-    } else {
-        chip("Replay", theme.muted_foreground)
-    }
-}
-
 /// The file that the receiver on screen records to, or the first other
 /// receiver that records, with the time since the recording started and the
 /// size of the file. None when no receiver records.
@@ -772,15 +757,6 @@ fn clock(seconds: u64) -> String {
         format!("{hours}:{minutes:02}:{seconds:02}")
     } else {
         format!("{minutes:02}:{seconds:02}")
-    }
-}
-
-fn fix_color(summary: &Summary, cx: &App) -> Hsla {
-    let theme = cx.theme();
-    match (&summary.problem, summary.has_fix) {
-        (Some(_), _) => theme.danger,
-        (None, true) => theme.success,
-        (None, false) => theme.muted_foreground,
     }
 }
 
@@ -936,12 +912,12 @@ impl Render for Workspace {
                 ))
             }
         };
-        let others: Vec<_> = self
-            .receivers()
-            .into_iter()
+        let others: Vec<&OpenReceiver> = self
+            .open
+            .iter()
             .enumerate()
             .filter(|(ix, _)| *ix != self.active)
-            .map(|(_, receiver)| receiver)
+            .map(|(_, open)| open)
             .collect();
         let status = status_bar::render(self.open.get(self.active), &others, self.sidebar_open, cx);
 
