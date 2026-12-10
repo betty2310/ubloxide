@@ -1,14 +1,17 @@
 //! What the shell shows about each receiver next to its name, so that a
 //! problem in a receiver that is not on screen stays visible.
 //!
-//! A JAM or SPOOF mark shows only when a detector indicates an attack, so
-//! the bar stays quiet in normal use.
+//! A jamming or spoofing mark shows only when a detector indicates an
+//! attack, so the bar stays quiet in normal use.
 
 use gnss_core::msg::{CarrierSolution, NavPvt};
 use gnss_core::state::security::Level;
 use gnss_link::{LinkState, Snapshot};
+use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{ActiveTheme as _, h_flex};
 use gpui_kit::*;
+
+use crate::theme::{self, icons};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Summary {
@@ -68,55 +71,66 @@ pub fn level_color(level: Level, cx: &App) -> Hsla {
     }
 }
 
-/// "JAM" or "SPOOF" when that threat is indicated, else nothing.
-fn alert_mark(name: &'static str, level: Level, cx: &App) -> Option<Div> {
-    level
-        .is_alert()
-        .then(|| div().text_color(level_color(level, cx)).child(name))
+/// A small icon in a state color, with a tooltip that says it in words, as
+/// THEME.md asks for a state color.
+fn mark(id: &'static str, svg: &[u8], color: Hsla, tip: String) -> Stateful<Div> {
+    div()
+        .id(id)
+        .flex_shrink_0()
+        .child(theme::icon(svg).size(px(13.)).text_color(color))
+        .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
 }
 
-/// Only the JAM and SPOOF marks. Empty when neither threat is indicated.
-pub fn security_marks(summary: &Summary, cx: &App) -> impl IntoElement + use<> {
-    h_flex()
-        .gap_2()
-        .text_xs()
-        .children(alert_mark("JAM", summary.jamming, cx))
-        .children(alert_mark("SPOOF", summary.spoofing, cx))
-}
-
-/// The small marks after the name of a receiver: fix, JAM, SPOOF, REC, and
-/// a link problem.
-pub fn badges(summary: &Summary, cx: &App) -> impl IntoElement + use<> {
+/// The marks after the name of a receiver: the fix, jamming, spoofing, and
+/// a link problem, as icons. RTK adds the word "RTK" or "Float", which
+/// matters most. `id` must be unique among the siblings of the marks.
+pub fn badges(id: impl Into<ElementId>, summary: &Summary, cx: &App) -> Stateful<Div> {
     let theme = cx.theme();
-    let fix_color = if summary.has_fix {
-        theme.success
-    } else {
-        theme.muted_foreground
+    let fix = summary.fix.map(|fix| {
+        let rtk = match fix {
+            "RTK fixed" => Some("RTK"),
+            "RTK float" => Some("Float"),
+            _ => None,
+        };
+        let (svg, color, tip) = if summary.has_fix {
+            (icons::FIX, theme.success, format!("Fix: {fix}"))
+        } else {
+            (icons::NO_FIX, theme.muted_foreground, fix.to_owned())
+        };
+        h_flex()
+            .gap_1()
+            .child(mark("fix", svg, color, tip))
+            .children(rtk.map(|rtk| div().text_color(theme.success).child(rtk)))
+    });
+    let alert = |id, svg, name: &str, level: Level| {
+        level.is_alert().then(|| {
+            mark(
+                id,
+                svg,
+                level_color(level, cx),
+                format!("{name}: {}", level.label()),
+            )
+        })
     };
     h_flex()
-        .gap_2()
-        .pl_2()
+        .id(id)
+        .flex_shrink_0()
+        .gap_1p5()
+        .pl_1()
         .text_xs()
-        .children(
-            summary
-                .fix
-                .map(|fix| div().text_color(fix_color).child(fix)),
-        )
-        .children(
-            summary
-                .has_security_alert()
-                .then(|| security_marks(summary, cx)),
-        )
-        .children(
-            summary
-                .recording
-                .then(|| div().text_color(theme.danger).child("REC")),
-        )
+        .children(fix)
+        .children(alert("jamming", icons::JAMMING, "Jamming", summary.jamming))
+        .children(alert(
+            "spoofing",
+            icons::SPOOFING,
+            "Spoofing",
+            summary.spoofing,
+        ))
         .children(
             summary
                 .problem
-                .is_some()
-                .then(|| div().text_color(theme.warning).child("!")),
+                .clone()
+                .map(|problem| mark("problem", icons::PROBLEM, theme.warning, problem)),
         )
 }
 

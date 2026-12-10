@@ -10,10 +10,8 @@ use gpui_kit::component::{ActiveTheme as _, IconName, Sizable as _, h_flex};
 use gpui_kit::*;
 
 use super::overview::{self, Summary};
-use super::receiver::Receiver;
-use super::tab::{OpenReceiver, color_mark};
+use super::tab::{Mode, OpenReceiver, receiver_orb, receiver_orb_with_tip};
 use super::workspace::Workspace;
-use crate::widgets::layout::chip;
 
 /// A receiver off screen shows in the status bar when its link has a
 /// problem or it sees jamming or spoofing.
@@ -23,7 +21,7 @@ fn needs_attention(summary: &Summary) -> bool {
 
 pub fn render(
     active: Option<&OpenReceiver>,
-    others: &[Entity<Receiver>],
+    others: &[&OpenReceiver],
     sidebar_open: bool,
     cx: &mut Context<Workspace>,
 ) -> impl IntoElement + use<> {
@@ -52,15 +50,18 @@ pub fn render(
     };
     let alerts: Vec<AnyElement> = others
         .iter()
-        .filter_map(|receiver| {
-            let receiver = receiver.read(cx);
+        .enumerate()
+        .filter_map(|(ix, open)| {
+            let color = open.color(cx);
+            let receiver = open.receiver().read(cx);
             let summary = overview::summarize(receiver.snapshot());
             needs_attention(&summary).then(|| {
                 h_flex()
                     .flex_shrink_0()
-                    .gap_1()
+                    .gap_1p5()
+                    .child(receiver_orb(color, Mode::of(receiver), cx))
                     .child(receiver.label())
-                    .child(overview::badges(&summary, cx))
+                    .child(overview::badges(("status-alert", ix), &summary, cx))
                     .into_any_element()
             })
         })
@@ -115,7 +116,12 @@ fn receiver_state(tab: &OpenReceiver, cx: &App) -> Vec<AnyElement> {
         h_flex()
             .flex_shrink_0()
             .gap_1p5()
-            .child(color_mark(tab.color(cx)))
+            .child(receiver_orb_with_tip(
+                "status-orb",
+                tab.color(cx),
+                Mode::of(receiver),
+                cx,
+            ))
             .child(receiver.label())
             .into_any_element(),
     ];
@@ -146,14 +152,13 @@ fn receiver_state(tab: &OpenReceiver, cx: &App) -> Vec<AnyElement> {
                 .into_any_element(),
         );
     }
-    if let Some(fix) = summary.fix {
-        let color = if summary.has_fix {
-            theme.success
-        } else {
-            theme.muted_foreground
-        };
-        parts.push(chip(fix, color).flex_shrink_0().into_any_element());
-    }
+    // The fix as an icon, and the link problem, which the parts above
+    // already say in words, left out.
+    let marks = Summary {
+        problem: None,
+        ..summary.clone()
+    };
+    parts.push(overview::badges("status-marks", &marks, cx).into_any_element());
     if let Some(pvt) = &receiver.state().pvt.pvt {
         parts.push(
             div()

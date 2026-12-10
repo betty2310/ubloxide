@@ -11,6 +11,7 @@ use std::rc::Rc;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenu};
 use gpui_kit::component::tab::{Tab, TabBar};
+use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{
     ActiveTheme as _, Disableable as _, IconName, Sizable as _, h_flex, v_flex,
 };
@@ -24,7 +25,7 @@ use super::receiver::Receiver;
 use super::workspace::Workspace;
 use crate::panels::PanelId;
 use crate::panels::timeline::Timeline;
-use crate::theme::palette;
+use crate::theme::{self, palette};
 
 actions!(
     pane,
@@ -176,14 +177,74 @@ pub struct OpenTab {
     pub panel: PanelId,
 }
 
-/// A thin bar in the color of a receiver.
-pub fn color_mark(color: Hsla) -> Div {
+/// How a receiver gets its data. The orb of a receiver shows it with a dot.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Mode {
+    Replay,
+    Live,
+    Recording,
+}
+
+impl Mode {
+    pub fn of(receiver: &Receiver) -> Self {
+        if receiver.link().recording.is_some() {
+            Self::Recording
+        } else if receiver.source().is_live() {
+            Self::Live
+        } else {
+            Self::Replay
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Replay => "Replay",
+            Self::Live => "Live",
+            Self::Recording => "Live, recording",
+        }
+    }
+}
+
+/// The mark of a receiver: a globe in its color. A dot on its corner says
+/// Live (green) or Recording (red). A replay has no dot.
+pub fn receiver_orb(color: Hsla, mode: Mode, cx: &App) -> Div {
+    let theme = cx.theme();
+    let dot = match mode {
+        Mode::Replay => None,
+        Mode::Live => Some(theme.success),
+        Mode::Recording => Some(theme.danger),
+    };
     div()
-        .w(px(3.))
-        .h(px(12.))
+        .relative()
         .flex_shrink_0()
-        .rounded_sm()
-        .bg(color)
+        .size(px(14.))
+        .child(
+            theme::icon(theme::icons::GLOBE)
+                .size(px(14.))
+                .text_color(color),
+        )
+        .children(dot.map(|dot| {
+            div()
+                .absolute()
+                .right(px(-2.))
+                .bottom(px(-2.))
+                .size(px(6.))
+                .rounded_full()
+                .bg(dot)
+        }))
+}
+
+/// The orb with a tooltip that says the mode in words. `id` must be unique
+/// among its siblings.
+pub fn receiver_orb_with_tip(
+    id: impl Into<ElementId>,
+    color: Hsla,
+    mode: Mode,
+    cx: &App,
+) -> Stateful<Div> {
+    receiver_orb(color, mode, cx)
+        .id(id)
+        .tooltip(move |window, cx| Tooltip::new(mode.label()).build(window, cx))
 }
 
 /// What follows the pointer while a tab is dragged: its color, its panel,
@@ -192,6 +253,7 @@ pub struct TabPreview {
     title: SharedString,
     label: SharedString,
     color: Hsla,
+    mode: Mode,
 }
 
 impl TabPreview {
@@ -200,6 +262,7 @@ impl TabPreview {
             title: tab.panel.title(),
             label: tab.receiver.read(cx).label(),
             color,
+            mode: Mode::of(tab.receiver.read(cx)),
         };
         cx.new(|_| preview)
     }
@@ -219,7 +282,7 @@ impl Render for TabPreview {
             .text_sm()
             .text_color(theme.foreground)
             .font_family(theme.font_family.clone())
-            .child(color_mark(self.color))
+            .child(receiver_orb(self.color, self.mode, cx))
             .child(self.title.clone())
             .child(
                 div()
@@ -432,8 +495,10 @@ fn render_pane(
                     .child(owner.receiver.read(cx).label()),
             )
             .child(close);
+        let mode = Mode::of(owner.receiver.read(cx));
         let item = Tab::new()
-            .prefix(color_mark(color))
+            // The tab puts no space before its prefix.
+            .prefix(div().pl_2p5().child(receiver_orb(color, mode, cx)))
             .label(tab.panel.title())
             .suffix(suffix)
             .on_drag(tab.clone(), move |tab, _, _, cx| {

@@ -11,7 +11,7 @@ use std::borrow::Cow;
 use std::rc::Rc;
 
 use gnss_core::msg::Gnss;
-use gpui_kit::component::{Theme, ThemeConfig, ThemeMode, ThemeSet};
+use gpui_kit::component::{Icon, Theme, ThemeConfig, ThemeMode, ThemeSet};
 use gpui_kit::*;
 
 use crate::settings::{FontChoice, Settings, ThemeChoice};
@@ -26,6 +26,22 @@ const FONTS: [&[u8]; 4] = [
     include_bytes!("../../assets/fonts/JetBrainsMonoNL-SemiBold.ttf"),
     include_bytes!("../../assets/fonts/JetBrainsMonoNL-Bold.ttf"),
 ];
+
+/// Lucide icons that the default icon set of gpui-kit does not have. The
+/// app draws them from these bytes, so it does not need the whole set of
+/// 1,800 icons. Draw one with [`icon`]; it takes the color of the text.
+pub mod icons {
+    pub const GLOBE: &[u8] = include_bytes!("../../assets/icons/globe.svg");
+    pub const FIX: &[u8] = include_bytes!("../../assets/icons/locate-fixed.svg");
+    pub const NO_FIX: &[u8] = include_bytes!("../../assets/icons/locate-off.svg");
+    pub const JAMMING: &[u8] = include_bytes!("../../assets/icons/zap.svg");
+    pub const SPOOFING: &[u8] = include_bytes!("../../assets/icons/shield-alert.svg");
+    pub const PROBLEM: &[u8] = include_bytes!("../../assets/icons/triangle-alert.svg");
+}
+
+pub fn icon(svg: &[u8]) -> Icon {
+    Icon::default().data(svg)
+}
 
 /// The colors that gpui-component's theme has no place for.
 // The panel slices read the constellation colors as they land.

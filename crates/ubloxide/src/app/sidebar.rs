@@ -14,9 +14,10 @@ use gpui_kit::*;
 
 use super::connect;
 use super::message_setup::ReceiverSetup;
+use super::overview;
 use super::receiver::Receiver;
-use super::tab::{OpenReceiver, OpenTab, TabPreview, color_mark};
-use super::workspace::{Workspace, device_text, mode_chip};
+use super::tab::{Mode, OpenReceiver, OpenTab, TabPreview, receiver_orb_with_tip};
+use super::workspace::{Workspace, device_text};
 use crate::panels::{Group, PanelId};
 
 pub const WIDTH: Pixels = px(232.);
@@ -60,22 +61,22 @@ fn section(
     cx: &mut Context<Workspace>,
 ) -> AnyElement {
     let receiver = open.receiver().clone();
-    let (label, module, live, recording, state) = {
+    let (label, module, live, mode, summary, state) = {
         let receiver = receiver.read(cx);
         (
             receiver.label(),
             connect::module(receiver),
             receiver.source().is_live(),
-            receiver.link().recording.is_some(),
+            Mode::of(receiver),
+            overview::summarize(receiver.snapshot()),
             receiver.state().clone(),
         )
     };
     let theme = cx.theme();
-    let (muted, fg, hover, red) = (
+    let (muted, fg, hover) = (
         theme.muted_foreground,
         theme.sidebar_foreground,
         theme.list_hover,
-        theme.danger,
     );
     let active = active_tab
         .filter(|tab| tab.receiver == receiver)
@@ -116,13 +117,10 @@ fn section(
                     .size_3()
                     .text_color(muted),
                 )
-                .child(color_mark(open.color(cx)))
+                .child(receiver_orb_with_tip("orb", color, mode, cx))
                 .child(div().min_w_0().truncate().child(label))
                 .children(module.map(|module| device_text(module, cx).flex_shrink_0()))
-                .child(mode_chip(live, cx))
-                .when(recording, |row| {
-                    row.child(div().size(px(7.)).flex_shrink_0().rounded_full().bg(red))
-                })
+                .child(overview::badges("marks", &summary, cx))
                 .on_click(cx.listener(move |this, _, _, cx| this.toggle_expanded(ix, cx))),
         )
         .child(receiver_menu(ix, live, open.setup().clone(), cx));
