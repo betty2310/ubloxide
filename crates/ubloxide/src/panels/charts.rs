@@ -13,6 +13,7 @@ use gnss_core::state::series::{Series, SeriesStore, first_at_or_after};
 use gnss_core::time::StreamTime;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::{ActiveTheme as _, Sizable as _, h_flex, v_flex};
+use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use super::redraw_on_snapshot;
@@ -32,9 +33,15 @@ const SPANS: [(f64, &str); 4] = [
     (3600., "1 h"),
 ];
 const DEFAULT_SPAN_S: f64 = 300.;
-/// The height of one chart alone, and of each chart in "All charts".
+/// The height of one chart alone.
 const ONE_HEIGHT: f32 = 320.;
-const ALL_HEIGHT: f32 = 170.;
+/// In "All charts" the charts share the height of the panel, so that all
+/// of them show at once. Below this height for each chart, the panel
+/// scrolls.
+const ALL_MIN_HEIGHT: f32 = 80.;
+/// A chart in "All charts" labels every second tick when it has more than
+/// this many, so that the labels do not touch.
+const ALL_MAX_TICKS: usize = 4;
 
 const NS: [(f64, &str); 3] = [(1., "ns"), (1e3, "µs"), (1e6, "ms")];
 const NS_PER_S: [(f64, &str); 3] = [(1., "ns/s"), (1e3, "µs/s"), (1e6, "ms/s")];
@@ -161,10 +168,7 @@ impl Render for ChartsPanel {
             now,
             span_s: self.span_s,
             bands: alert_bands(&state.security, now, theme.warning, theme.danger),
-            height: match self.kind {
-                ChartKind::All => ALL_HEIGHT,
-                _ => ONE_HEIGHT,
-            },
+            all: self.kind == ChartKind::All,
         };
         let kinds = match self.kind {
             ChartKind::All => &ChartKind::ALL[1..],
@@ -174,6 +178,7 @@ impl Render for ChartsPanel {
         panel_body()
             .id("charts")
             .overflow_y_scroll()
+            .when(view.all, |body| body.gap_2())
             .child(self.span_bar(cx))
             .children(sections)
             .into_any_element()
@@ -187,7 +192,8 @@ struct View<'a> {
     now: StreamTime,
     span_s: f64,
     bands: Vec<Band>,
-    height: f32,
+    /// Several charts share the panel.
+    all: bool,
 }
 
 impl View<'_> {
@@ -210,15 +216,27 @@ fn section(kind: ChartKind, view: &View, cx: &App) -> Div {
     let title = format!("{} ({})", kind.title(), kind.source());
     match plot(kind, view, cx) {
         Ok(plot) => {
+            let ticks = if view.all && plot.ticks.len() > ALL_MAX_TICKS {
+                plot.ticks.into_iter().step_by(2).collect()
+            } else {
+                plot.ticks
+            };
             let chart = TimeChart {
                 lines: plot.lines,
                 scale: plot.scale,
-                ticks: plot.ticks,
+                ticks,
                 bands: view.bands.clone(),
                 now: view.now,
                 span_s: view.span_s,
             };
+            let chart = time_chart(chart, cx).w_full();
+            let chart = if view.all {
+                chart.flex_1().min_h(px(ALL_MIN_HEIGHT))
+            } else {
+                chart.h(px(ONE_HEIGHT))
+            };
             v_flex()
+                .when(view.all, |section| section.flex_1())
                 .gap_1()
                 .child(
                     h_flex()
@@ -231,7 +249,7 @@ fn section(kind: ChartKind, view: &View, cx: &App) -> Div {
                                 .map(|(color, text)| swatch(color, text, cx)),
                         ),
                 )
-                .child(time_chart(chart, cx).w_full().h(px(view.height)))
+                .child(chart)
         }
         Err(note) => v_flex()
             .gap_1()
