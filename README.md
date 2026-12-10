@@ -45,8 +45,9 @@ The serial source is not tested with a receiver yet. `docs/ARCHITECTURE.md` says
   messages with one click, and write plain `.ubx` files that u-center and
   PyGPSClient can open. One Record button records all receivers.
 - **Live views that also play files.** Message monitor, PVT panel, sky plot,
-  C/N0 per signal, signal security (SEC-SIG, SEC-SIGLOG, MON-RF), spectrum
-  (MON-SPAN), time charts, and a replay timeline.
+  C/N0 per signal, raw measurements (RXM-RAWX), signal security (SEC-SIG,
+  SEC-SIGLOG, MON-RF), spectrum (MON-SPAN), time charts, and a replay
+  timeline.
 - **One tab per receiver,** with a bar that shows the fix, RTK, jamming,
   spoofing, and recording state of every receiver.
 

@@ -15,6 +15,7 @@ pub mod console;
 pub mod health;
 pub mod messages;
 pub mod pvt;
+pub mod raw;
 pub mod security;
 pub mod signals;
 pub mod sky;
@@ -40,6 +41,8 @@ pub enum PanelId {
     Pvt,
     Sky,
     Signals,
+    /// The RXM-RAWX measurements, one row for each signal.
+    Raw,
     Security,
     Spectrum,
     /// One row of the sidebar's Charts group.
@@ -54,10 +57,11 @@ pub enum PanelId {
 
 impl PanelId {
     /// The panels with a fixed place in the sidebar.
-    pub const ALL: [Self; 15] = [
+    pub const ALL: [Self; 16] = [
         Self::Pvt,
         Self::Sky,
         Self::Signals,
+        Self::Raw,
         Self::Security,
         Self::Spectrum,
         Self::Chart(charts::ChartKind::All),
@@ -77,6 +81,7 @@ impl PanelId {
             Self::Pvt => "Position (PVT)".into(),
             Self::Sky => "Sky plot".into(),
             Self::Signals => "Signals".into(),
+            Self::Raw => "Raw measurements".into(),
             Self::Security => "Security".into(),
             Self::Spectrum => "Spectrum".into(),
             Self::Chart(kind) => kind.title().into(),
@@ -89,7 +94,9 @@ impl PanelId {
 
     pub fn group(&self) -> Group {
         match self {
-            Self::Pvt | Self::Sky | Self::Signals | Self::Security | Self::Spectrum => Group::Views,
+            Self::Pvt | Self::Sky | Self::Signals | Self::Raw | Self::Security | Self::Spectrum => {
+                Group::Views
+            }
             Self::Health => Group::Views,
             Self::Chart(_) => Group::Charts,
             Self::Message(_) => Group::Messages,
@@ -103,6 +110,7 @@ impl PanelId {
             Self::Pvt => "pvt",
             Self::Sky => "sky",
             Self::Signals => "signals",
+            Self::Raw => "raw",
             Self::Security => "security",
             Self::Spectrum => "spectrum",
             Self::Chart(kind) => kind.key(),
@@ -122,6 +130,7 @@ impl PanelId {
             Self::Pvt => cx.new(|cx| pvt::PvtPanel::new(receiver, cx)).into(),
             Self::Sky => cx.new(|cx| sky::SkyPanel::new(receiver, cx)).into(),
             Self::Signals => cx.new(|cx| signals::SignalsPanel::new(receiver, cx)).into(),
+            Self::Raw => cx.new(|cx| raw::RawPanel::new(receiver, cx)).into(),
             Self::Security => cx
                 .new(|cx| security::SecurityPanel::new(receiver, cx))
                 .into(),
