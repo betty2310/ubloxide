@@ -1,7 +1,9 @@
 //! The list at the left of the window: a section for each open receiver,
 //! as a project in a multi-root workspace. A section lists every view,
 //! chart, and message type of its receiver, and a click opens the item in a
-//! tab. The menu of a section has the actions of that receiver.
+//! tab of the focused pane. A row can also be dragged into a pane, or onto
+//! a pane's edge to open it in a new split. The menu of a section has the
+//! actions of that receiver.
 
 use gnss_core::state::ReceiverState;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
@@ -13,7 +15,7 @@ use gpui_kit::*;
 use super::connect;
 use super::message_setup::ReceiverSetup;
 use super::receiver::Receiver;
-use super::tab::{OpenReceiver, OpenTab, color_mark};
+use super::tab::{OpenReceiver, OpenTab, TabPreview, color_mark};
 use super::workspace::{Workspace, device_text, mode_chip};
 use crate::panels::{Group, PanelId};
 
@@ -22,6 +24,7 @@ pub const WIDTH: Pixels = px(232.);
 pub fn render(
     open: &[OpenReceiver],
     active_tab: Option<&OpenTab>,
+    shown: &[OpenTab],
     cx: &mut Context<Workspace>,
 ) -> impl IntoElement + use<> {
     let theme = cx.theme();
@@ -29,7 +32,7 @@ pub fn render(
     let sections: Vec<AnyElement> = open
         .iter()
         .enumerate()
-        .map(|(ix, open)| section(ix, open, active_tab, cx))
+        .map(|(ix, open)| section(ix, open, active_tab, shown, cx))
         .collect();
     v_flex()
         .w(WIDTH)
@@ -53,6 +56,7 @@ fn section(
     ix: usize,
     open: &OpenReceiver,
     active_tab: Option<&OpenTab>,
+    shown: &[OpenTab],
     cx: &mut Context<Workspace>,
 ) -> AnyElement {
     let receiver = open.receiver().clone();
@@ -76,6 +80,13 @@ fn section(
     let active = active_tab
         .filter(|tab| tab.receiver == receiver)
         .map(|tab| tab.panel.clone());
+    // The panels of this receiver that other panes show.
+    let shown: Vec<PanelId> = shown
+        .iter()
+        .filter(|tab| tab.receiver == receiver)
+        .map(|tab| tab.panel.clone())
+        .collect();
+    let color = open.color(cx);
 
     let header = h_flex()
         .h(px(30.))
@@ -137,7 +148,10 @@ fn section(
         PanelId::ALL
             .into_iter()
             .filter(|id| id.group() == group_of)
-            .map(|id| item(&workspace, &receiver, id, None, active.as_ref(), cx))
+            .map(|id| {
+                let mark = mark(&id, active.as_ref(), &shown);
+                item(&workspace, &receiver, color, id, None, mark, cx)
+            })
             .collect::<Vec<_>>()
     };
     let views = fixed(Group::Views, cx);
@@ -147,7 +161,8 @@ fn section(
         .into_iter()
         .map(|(name, rate)| {
             let id = PanelId::Message(name);
-            item(&workspace, &receiver, id, Some(rate), active.as_ref(), cx)
+            let mark = mark(&id, active.as_ref(), &shown);
+            item(&workspace, &receiver, color, id, Some(rate), mark, cx)
         })
         .collect();
     let no_messages = messages.is_empty();
@@ -218,18 +233,39 @@ fn receiver_menu(
         })
 }
 
+/// How a row shows that its panel is on screen.
+#[derive(Clone, Copy, PartialEq)]
+enum Mark {
+    None,
+    /// The selected tab of the focused pane.
+    Selected,
+    /// The selected tab of another pane.
+    Shown,
+}
+
+fn mark(id: &PanelId, active: Option<&PanelId>, shown: &[PanelId]) -> Mark {
+    if active == Some(id) {
+        Mark::Selected
+    } else if shown.contains(id) {
+        Mark::Shown
+    } else {
+        Mark::None
+    }
+}
+
 /// One row. `rate` is set for a message type: its text and whether it
 /// still arrives.
 fn item(
     workspace: &WeakEntity<Workspace>,
     receiver: &Entity<Receiver>,
+    color: Hsla,
     id: PanelId,
     rate: Option<(SharedString, bool)>,
-    active: Option<&PanelId>,
+    mark: Mark,
     cx: &App,
 ) -> AnyElement {
     let theme = cx.theme();
-    let selected = active == Some(&id);
+    let selected = mark == Mark::Selected;
     let stopped = rate.as_ref().is_some_and(|(_, live)| !live);
     let text = if stopped {
         theme.muted_foreground
@@ -269,9 +305,17 @@ fn item(
                     .bg(bar),
             )
         })
+        .when(mark == Mark::Shown, |row| row.bg(hover.opacity(0.5)))
         .when(!selected, |row| row.hover(move |style| style.bg(hover)))
         .child(div().flex_1().truncate().child(title))
         .children(rate.map(|(rate, _)| div().text_xs().text_color(muted).child(rate)))
+        .on_drag(
+            OpenTab {
+                receiver: receiver.clone(),
+                panel: id.clone(),
+            },
+            move |tab, _, _, cx| TabPreview::build(tab, color, cx),
+        )
         .on_click(move |_, _, cx| {
             let receiver = receiver.clone();
             let _ = workspace.update(cx, |this, cx| this.open_tab(receiver, id.clone(), cx));

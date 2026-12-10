@@ -15,7 +15,7 @@ The window is laid out as in Zed:
 
 - **Title bar** (`app/workspace.rs`): the app icon and name, the receiver
   picker, Open file, Record, and the gear menu. The receiver on screen is the
-  one of the selected tab. The picker names it with its color and a Live or
+  one of the selected tab of the focused pane. The picker names it with its color and a Live or
   Replay chip, lists the receivers with `overview::badges`, and has the ways
   to add one. While a receiver records, a red strip shows its file, the time,
   and the size. Record is off when no receiver is live.
@@ -25,19 +25,43 @@ The window is laid out as in Zed:
   Identify, Turn on all messages or Restore messages, and Close. An open
   section lists everything the receiver can show, in the groups Views,
   Charts, Messages, and Tools. The messages group has one row for each message
-  type that arrived, with its rate. A click opens the item in a tab. Only the
-  newest receiver starts open.
-- **Tabs and main view** (`app/tab.rs`): one tab bar for all receivers. Each
-  tab shows the receiver's color, the panel title, and the receiver name. Below
-  is the panel of the selected tab. For a replay, the replay bar of its
-  receiver is a card, like a debugger's toolbar, in a strip below the panel.
-  The strip takes the card's height, so a panel needs no room for it.
+  type that arrived, with its rate. A click opens the item in a tab of the
+  focused pane, and a drag puts it in any pane. The row of the focused tab is
+  selected; the rows that other panes show have a faint fill. Only the newest
+  receiver starts open.
+- **Panes and tabs** (`app/tab.rs`, `app/panes.rs`): the main area is a tree
+  of panes, as in Zed. Each pane has its own tab bar, and each tab shows the
+  receiver's color, the panel title, and the receiver name. At the right of
+  each tab bar are Compare, Split right, and the pane menu. A tab dragged onto
+  a pane's edge splits the pane there; dropped in the middle or on a tab bar,
+  it moves into that pane. Compare makes one pane for each receiver with the
+  view of the focused tab: side by side, in rows for a chart or the spectrum,
+  and in a 2×2 grid for four receivers. With more than one pane, the selected tab of the
+  focused pane has a line in `theme.primary` on top. A view of one receiver
+  shows in one pane at a time, so a panel never draws twice. For a replay, the
+  replay bar of the focused pane's receiver is a card, like a debugger's
+  toolbar, in one strip below all panes. The strip takes the card's height, so
+  a panel needs no room for it.
 - **Status bar** (`app/status_bar.rs`): the name, the link when it is not
   open, the fix, the satellites used, hAcc, and UTC of the receiver on screen,
   and the receivers off screen that have a problem.
 - **Empty state** (`app/empty_state.rs`): a pixel scene of satellites, orbits,
   a receiver, and Earth, drawn in the theme colors behind a note and its
   actions. Use `empty_state::render` when a whole view has nothing to show.
+
+The keys of the panes are Zed's. Cmd is Ctrl on Linux and Windows.
+
+| Action | Keys |
+|---|---|
+| Split right | Cmd-\\ |
+| Split left, up, down, right | Cmd-K, then an arrow |
+| Compare the view in all receivers | Cmd-K C |
+| Join all panes | Cmd-K J |
+| Close pane | Cmd-K W |
+| Close tab | Cmd-W |
+| Focus pane 1 to 9 | Cmd-1 to Cmd-9 |
+| Focus the pane in a direction | Cmd-K, then Cmd and an arrow |
+| Zoom the focused pane, and back | Shift-Esc |
 
 A panel is one view in its own file in `panels/`. To put it in the sidebar,
 add a `PanelId` and its `group()` in `panels/mod.rs`.

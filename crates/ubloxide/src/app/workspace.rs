@@ -1,7 +1,7 @@
 //! The root view, laid out as in Zed: the title bar with the receiver
 //! picker and the actions for all receivers, the sidebar with a section for
-//! each receiver, the tabs of all receivers and the panel of the selected
-//! tab, and the status bar.
+//! each receiver, the panes of the main area with their tabs, and the status
+//! bar.
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -22,9 +22,10 @@ use gpui_kit::*;
 use super::connect;
 use super::message_setup::{AllMessagesOn, IdentifyReceiver, ReceiverSetup, RestoreMessages};
 use super::overview::{self, Summary};
+use super::panes::{PaneId, Panes, Place, Side};
 use super::receiver::Receiver;
 use super::recording::{self, ToggleRecording};
-use super::tab::{self, OpenReceiver, OpenTab};
+use super::tab::{self, DropHint, OpenReceiver, OpenTab};
 use super::{empty_state, sidebar, status_bar};
 use crate::cli::Options;
 use crate::harness::Bench;
@@ -38,12 +39,15 @@ const APP_ICON: &[u8] = include_bytes!("../../assets/app-icon-64.png");
 
 pub struct Workspace {
     open: Vec<OpenReceiver>,
-    /// The receiver on screen: the one of the selected tab, or the newest
-    /// one that the user picked.
+    /// The receiver on screen: the one of the selected tab of the focused
+    /// pane, or the newest one that the user picked.
     active: usize,
-    /// The tabs of all receivers, in the order of the tab bar.
-    tabs: Vec<OpenTab>,
-    active_tab: Option<usize>,
+    /// The panes of the main area and their tabs.
+    panes: Panes<OpenTab>,
+    /// Where a dragged tab lands if it is dropped now.
+    drop_hint: DropHint,
+    /// Holds the key focus, so that the keys of the panes work.
+    focus_handle: FocusHandle,
     /// The color of the next receiver that opens.
     next_color: usize,
     first_panel: PanelId,
@@ -70,8 +74,9 @@ impl Workspace {
         let mut this = Self {
             open: Vec::new(),
             active: 0,
-            tabs: Vec::new(),
-            active_tab: None,
+            panes: Panes::default(),
+            drop_hint: None,
+            focus_handle: cx.focus_handle(),
             next_color: 0,
             first_panel: options.panel.clone().unwrap_or(PanelId::Pvt),
             record_root: options
@@ -102,6 +107,7 @@ impl Workspace {
                 cx,
             );
         }
+        window.focus(&this.focus_handle, cx);
         this.bench = options
             .bench
             .map(|options| Bench::start(options, process_start, cx));
@@ -143,50 +149,179 @@ impl Workspace {
             .position(|open| open.receiver() == receiver)
     }
 
-    /// The selected tab, if any.
+    /// The selected tab of the focused pane, if any.
     pub fn active_tab(&self) -> Option<&OpenTab> {
-        self.tabs.get(self.active_tab?)
+        self.panes.active_tab()
     }
 
-    /// Shows the panel of the receiver, in a new tab when it has none.
-    pub fn open_tab(&mut self, receiver: Entity<Receiver>, panel: PanelId, cx: &mut Context<Self>) {
-        let tab = OpenTab { receiver, panel };
-        let ix = match self.tabs.iter().position(|open| *open == tab) {
-            Some(ix) => ix,
-            None => {
-                self.tabs.push(tab);
-                self.tabs.len() - 1
-            }
-        };
-        self.select_tab(ix, cx);
-    }
-
-    pub fn select_tab(&mut self, ix: usize, cx: &mut Context<Self>) {
-        let Some(tab) = self.tabs.get(ix) else {
-            return;
-        };
-        if let Some(receiver) = self.position(&tab.receiver) {
-            self.active = receiver;
+    /// Makes the receiver of the focused tab the receiver on screen, and
+    /// draws again.
+    fn after_pane_change(&mut self, cx: &mut Context<Self>) {
+        let receiver = self.active_tab().map(|tab| tab.receiver.clone());
+        if let Some(ix) = receiver.and_then(|receiver| self.position(&receiver)) {
+            self.active = ix;
         }
-        self.active_tab = Some(ix);
+        self.active = self.active.min(self.open.len().saturating_sub(1));
         cx.notify();
     }
 
-    pub fn close_tab(&mut self, ix: usize, cx: &mut Context<Self>) {
-        let tab = self.tabs.remove(ix);
+    /// Drops the panel of a closed tab, so a new tab starts fresh.
+    fn forget(&mut self, tab: &OpenTab) {
         if let Some(receiver) = self.position(&tab.receiver) {
             self.open[receiver].forget(&tab.panel);
         }
-        self.active_tab = match self.active_tab {
-            _ if self.tabs.is_empty() => None,
-            Some(active) if active > ix => Some(active - 1),
-            Some(active) => Some(active.min(self.tabs.len() - 1)),
-            None => None,
-        };
-        match self.active_tab {
-            Some(active) => self.select_tab(active, cx),
-            None => cx.notify(),
+    }
+
+    /// Shows the panel of the receiver: where it already shows, or in a new
+    /// tab of the focused pane.
+    pub fn open_tab(&mut self, receiver: Entity<Receiver>, panel: PanelId, cx: &mut Context<Self>) {
+        self.panes.open(OpenTab { receiver, panel });
+        self.after_pane_change(cx);
+    }
+
+    pub fn select_tab(&mut self, pane: PaneId, ix: usize, cx: &mut Context<Self>) {
+        self.panes.select(pane, ix);
+        self.after_pane_change(cx);
+    }
+
+    pub fn close_tab(&mut self, pane: PaneId, ix: usize, cx: &mut Context<Self>) {
+        if let Some(tab) = self.panes.close_tab(pane, ix) {
+            self.forget(&tab);
         }
+        self.after_pane_change(cx);
+    }
+
+    /// Closes the selected tab of the focused pane.
+    pub fn close_active_tab(&mut self, cx: &mut Context<Self>) {
+        let pane = self.panes.focused();
+        let (id, ix) = (pane.id, pane.active);
+        self.close_tab(id, ix, cx);
+    }
+
+    /// Closes the focused pane and its tabs, unless it is the last one.
+    pub fn close_pane(&mut self, cx: &mut Context<Self>) {
+        for tab in self.panes.close_pane(self.panes.focused().id) {
+            self.forget(&tab);
+        }
+        self.after_pane_change(cx);
+    }
+
+    /// Focuses a pane. A press anywhere in a pane calls it.
+    pub fn focus_pane(&mut self, pane: PaneId, cx: &mut Context<Self>) {
+        if self.panes.focused().id != pane {
+            self.panes.set_focus(pane);
+            self.after_pane_change(cx);
+        }
+    }
+
+    /// Focuses the pane next to the focused one.
+    pub fn focus_neighbor(&mut self, side: Side, cx: &mut Context<Self>) {
+        if let Some(pane) = self.panes.neighbor(side) {
+            self.focus_pane(pane, cx);
+        }
+    }
+
+    /// Focuses the pane at this place, counted from the top left from 0.
+    pub fn focus_nth(&mut self, ix: usize, cx: &mut Context<Self>) {
+        let pane = self.panes.panes().get(ix).map(|pane| pane.id);
+        if let Some(pane) = pane {
+            self.focus_pane(pane, cx);
+        }
+    }
+
+    /// Opens a new pane at `side` of the focused pane, with the same view of
+    /// the next receiver that does not show it yet. When all receivers show
+    /// it, the selected tab moves into the new pane.
+    pub fn split(&mut self, side: Side, cx: &mut Context<Self>) {
+        let Some(tab) = self.active_tab().cloned() else {
+            return;
+        };
+        let focus = self.panes.focused().id;
+        let start = self.position(&tab.receiver).unwrap_or(0);
+        let count = self.open.len();
+        let next = (1..count)
+            .map(|step| OpenTab {
+                receiver: self.open[(start + step) % count].receiver().clone(),
+                panel: tab.panel.clone(),
+            })
+            .find(|next| self.panes.find(next).is_none());
+        match next {
+            Some(next) => {
+                self.panes.split(focus, side, next);
+            }
+            None => {
+                let ix = self.panes.focused().active;
+                self.panes.move_tab((focus, ix), focus, Place::Split(side));
+            }
+        }
+        self.after_pane_change(cx);
+    }
+
+    /// One pane for each receiver, with the view of the focused tab.
+    pub fn compare(&mut self, cx: &mut Context<Self>) {
+        let Some(tab) = self.active_tab().cloned() else {
+            return;
+        };
+        if self.open.len() < 2 {
+            return;
+        }
+        let wanted: Vec<OpenTab> = self
+            .open
+            .iter()
+            .map(|open| OpenTab {
+                receiver: open.receiver().clone(),
+                panel: tab.panel.clone(),
+            })
+            .collect();
+        // Charts and the spectrum are wide, so their panes stack in rows.
+        // Four rows leave a chart too little height on a laptop, so four
+        // receivers make a 2×2 grid for every view.
+        let wide =
+            matches!(tab.panel, PanelId::Chart(_) | PanelId::Spectrum) && self.open.len() < 4;
+        self.panes
+            .compare(&wanted, |tab, want| tab.receiver == want.receiver, wide);
+        self.after_pane_change(cx);
+    }
+
+    /// Puts all tabs back into one pane.
+    pub fn join_panes(&mut self, cx: &mut Context<Self>) {
+        self.panes.join();
+        self.after_pane_change(cx);
+    }
+
+    pub fn toggle_zoom(&mut self, cx: &mut Context<Self>) {
+        self.panes.toggle_zoom();
+        cx.notify();
+    }
+
+    pub fn resize_split(&mut self, split: usize, ix: usize, at: f32, cx: &mut Context<Self>) {
+        self.panes.resize(split, ix, at);
+        cx.notify();
+    }
+
+    /// Where a dragged tab lands if it is dropped now.
+    pub fn drop_hint(&self) -> DropHint {
+        self.drop_hint
+    }
+
+    /// Each pane reports where a dragged tab would land in it, or None when
+    /// the pointer is not over it.
+    pub fn hover_drop(&mut self, pane: PaneId, hint: DropHint, cx: &mut Context<Self>) {
+        let changed = match hint {
+            Some(_) => self.drop_hint != hint,
+            None => self.drop_hint.is_some_and(|(over, _)| over == pane),
+        };
+        if changed {
+            self.drop_hint = hint;
+            cx.notify();
+        }
+    }
+
+    /// A tab or a sidebar row was dropped: move or open it there.
+    pub fn drop_tab(&mut self, tab: OpenTab, pane: PaneId, place: Place, cx: &mut Context<Self>) {
+        self.drop_hint = None;
+        self.panes.place(tab, pane, place);
+        self.after_pane_change(cx);
     }
 
     /// Runs a setup action for the receiver on screen.
@@ -215,8 +350,12 @@ impl Workspace {
             return;
         };
         let receiver = open.receiver().clone();
-        match self.tabs.iter().rposition(|tab| tab.receiver == receiver) {
-            Some(tab) => self.select_tab(tab, cx),
+        let newest = self.panes.panes().iter().find_map(|pane| {
+            let ix = pane.tabs.iter().rposition(|tab| tab.receiver == receiver)?;
+            Some((pane.id, ix))
+        });
+        match newest {
+            Some((pane, ix)) => self.select_tab(pane, ix, cx),
             None => self.open_tab(receiver, self.first_panel.clone(), cx),
         }
     }
@@ -304,16 +443,8 @@ impl Workspace {
             return;
         }
         let receiver = self.open.remove(ix).receiver().clone();
-        let selected = self.active_tab().cloned();
-        self.tabs.retain(|tab| tab.receiver != receiver);
-        self.active_tab = selected
-            .and_then(|selected| self.tabs.iter().position(|tab| *tab == selected))
-            .or(self.tabs.len().checked_sub(1));
-        self.active = self.active.min(self.open.len().saturating_sub(1));
-        match self.active_tab {
-            Some(active) => self.select_tab(active, cx),
-            None => cx.notify(),
-        }
+        self.panes.retain(|tab| tab.receiver != receiver);
+        self.after_pane_change(cx);
     }
 
     /// The button that names the receiver on screen and opens the list of
@@ -647,10 +778,22 @@ impl Render for Workspace {
         let body = if self.open.is_empty() {
             None
         } else {
+            let shown: Vec<OpenTab> = self
+                .panes
+                .panes()
+                .iter()
+                .filter_map(|pane| pane.active_tab().cloned())
+                .collect();
             let sidebar = self
                 .sidebar_open
-                .then(|| sidebar::render(&self.open, self.active_tab(), cx));
-            let main = tab::render(&mut self.open, &self.tabs, self.active_tab, cx);
+                .then(|| sidebar::render(&self.open, self.active_tab(), &shown, cx));
+            let main = tab::render(
+                &mut self.open,
+                &self.panes,
+                self.drop_hint,
+                self.focus_handle.clone(),
+                cx,
+            );
             Some(
                 h_flex()
                     .flex_1()
@@ -695,8 +838,11 @@ impl Render for Workspace {
             .collect();
         let status = status_bar::render(self.open.get(self.active), &others, self.sidebar_open, cx);
 
-        v_flex()
+        let root = v_flex()
             .size_full()
+            .track_focus(&self.focus_handle)
+            .key_context(tab::KEY_CONTEXT);
+        tab::on_pane_actions(root, cx)
             .on_action(cx.listener(|this, _: &ToggleRecording, _, cx| this.toggle_recording(cx)))
             .on_action(cx.listener(|this, _: &IdentifyReceiver, _, cx| {
                 this.with_active_setup(ReceiverSetup::identify, cx)
