@@ -19,6 +19,8 @@ use std::time::Instant;
 use gpui_kit::component::TitleBar;
 use gpui_kit::*;
 
+actions!(ubloxide, [Quit]);
+
 fn main() {
     // The first statement, so that the startup time includes all of the app.
     let process_start = Instant::now();
@@ -36,6 +38,7 @@ fn main() {
             gpui_kit::init(cx);
             theme::init(settings::Settings::load(), cx);
             app::bind_keys(cx);
+            bind_quit(cx);
             cx.on_window_closed(|cx, _| cx.quit()).detach();
             let bounds = Bounds::centered(None, size(px(1280.), px(800.)), cx);
             gpui_kit::open_window(
@@ -58,4 +61,17 @@ fn main() {
             )
             .detach_and_log_err(cx);
         });
+}
+
+/// Cmd-Q on macOS and Ctrl-Q on Linux quit the app. macOS also gets the
+/// app menu with Quit, as every Mac app has. Windows closes the window with
+/// Alt-F4, and closing the window quits the app.
+fn bind_quit(cx: &mut App) {
+    cx.on_action(|_: &Quit, cx| cx.quit());
+    if cfg!(target_os = "macos") {
+        cx.bind_keys([KeyBinding::new("cmd-q", Quit, None)]);
+        cx.set_menus([Menu::new("ubloxide").items([MenuItem::action("Quit ubloxide", Quit)])]);
+    } else if cfg!(target_os = "linux") {
+        cx.bind_keys([KeyBinding::new("ctrl-q", Quit, None)]);
+    }
 }
