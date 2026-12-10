@@ -37,7 +37,8 @@ use crate::settings::{self, FontChoice, Settings, ThemeChoice};
 use crate::theme::{self, palette};
 use crate::widgets::format::byte_count;
 
-const APP_ICON: &[u8] = include_bytes!("../../assets/app-icon-64.png");
+// The mascot alone, with no tile, at three times its size in the title bar.
+const APP_ICON: &[u8] = include_bytes!("../../assets/title-icon.png");
 
 pub struct Workspace {
     open: Vec<OpenReceiver>,
@@ -852,7 +853,7 @@ impl Render for Workspace {
                     h_flex()
                         .gap_1p5()
                         .pr_2()
-                        .child(img(icon).size(px(18.)))
+                        .child(img(icon).h(px(20.)).w(px(26.)))
                         .child(
                             h_flex()
                                 .font_weight(FontWeight::BOLD)

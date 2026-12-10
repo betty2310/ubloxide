@@ -6,6 +6,7 @@
 #   ubloxide.icns     macOS app bundle
 #   ubloxide.ico      Windows exe (crates/ubloxide/build.rs embeds it)
 #   ubloxide-512.png  Linux desktop entry
+#   title-icon.png    the title bar (crates/ubloxide/assets)
 set -euo pipefail
 
 here="$(cd "$(dirname "$0")" && pwd)"
@@ -24,6 +25,11 @@ for size in 48 40 32 24 20 16; do
   frames+=("(" "$windows_small" -resize "${size}x${size}" ")")
 done
 magick "${frames[@]}" "$here/ubloxide.ico"
+
+# The title bar shows the small mascot 20 pt high, so make it 60 px high
+# for screens up to 3x.
+magick "$windows_small" -trim +repage -resize x60 -strip \
+  "$here/../../crates/ubloxide/assets/title-icon.png"
 
 magick "$source" -resize 512x512 "$here/ubloxide-512.png"
 
