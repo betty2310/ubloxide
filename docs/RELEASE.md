@@ -2,9 +2,16 @@
 
 A tag such as `v0.2.0` starts `.github/workflows/release.yml`. It builds the
 app on macOS, Windows, and Linux, packs each build, and publishes a GitHub
-release with the packages, `SHA256SUMS.txt`, and notes. The notes come from
-`packaging/release-notes.md`, and GitHub adds the merged pull requests below
-them.
+release with the packages, `SHA256SUMS.txt`, `latest.json`, and notes. The
+notes come from `packaging/release-notes.md`, and GitHub adds the merged pull
+requests below them.
+
+`latest.json` holds the version, the link to the release page, and the link
+and SHA-256 of each package. Once a day the app reads it from the newest
+release that is not a pre-release, and the title bar shows a button when the
+version is newer (`crates/ubloxide/src/app/update.rs`). The repository must
+stay public, or the app cannot read the file. A change to the package names
+must also change the names in the "Write latest.json" step.
 
 ## Cut a release
 

@@ -134,6 +134,31 @@ jobs:
         run: |
           (cd dist && sha256sum -- * > SHA256SUMS.txt && cat SHA256SUMS.txt)
           sed "s/@VERSION@/$VERSION/g" packaging/release-notes.md > notes.md
+      # The app reads latest.json of the newest release to tell the user about
+      # a new version (crates/ubloxide/src/app/update.rs). The keys of
+      # "assets" must match the names that the app looks for.
+      - name: Write latest.json
+        run: |
+          base="https://github.com/$GITHUB_REPOSITORY/releases"
+          asset() {
+            local file="ubloxide-$VERSION-$1" sha
+            sha=$(awk -v file="$file" '$2 == file { print $1 }' dist/SHA256SUMS.txt)
+            if [[ -z "$sha" ]]; then
+              echo "::error::SHA256SUMS.txt has no $file." >&2
+              return 1
+            fi
+            jq -n --arg url "$base/download/v$VERSION/$file" --arg sha256 "$sha" \
+              '{url: $url, sha256: $sha256}'
+          }
+          mac=$(asset macos-universal.dmg)
+          windows=$(asset windows-x86_64.zip)
+          linux=$(asset linux-x86_64.tar.gz)
+          jq -n --arg version "$VERSION" --arg notes_url "$base/tag/v$VERSION" \
+            --argjson mac "$mac" --argjson windows "$windows" --argjson linux "$linux" \
+            '{version: $version, notes_url: $notes_url,
+              assets: {"macos-universal": $mac, "windows-x86_64": $windows, "linux-x86_64": $linux}}' \
+            > dist/latest.json
+          cat dist/latest.json
       - name: Keep the release files (no tag)
         if: github.ref_type != 'tag'
         uses: actions/upload-artifact@v4

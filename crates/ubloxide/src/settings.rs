@@ -1,7 +1,7 @@
 //! The choices of the user that last from one run to the next: the theme,
-//! the font, and the layout of the panes. They are in `settings.json` in the
-//! config folder of the system, such as `~/Library/Application
-//! Support/ubloxide` on macOS.
+//! the font, the layout of the panes, and the update choices. They are in
+//! `settings.json` in the config folder of the system, such as
+//! `~/Library/Application Support/ubloxide` on macOS.
 
 use std::path::PathBuf;
 
@@ -119,6 +119,17 @@ pub fn load_layout() -> Option<Value> {
 /// next run, so the caller can ignore it.
 pub fn save_layout(layout: Value) -> std::io::Result<()> {
     write(json!({ "layout": layout }))
+}
+
+/// The update choices, as `app/update.rs` wrote them.
+pub fn load_updates() -> Option<Value> {
+    read().get("updates").cloned()
+}
+
+/// Saves the update choices. A failure only loses them for the next run, so
+/// the caller can ignore it.
+pub fn save_updates(updates: Value) -> std::io::Result<()> {
+    write(json!({ "updates": updates }))
 }
 
 /// The file as an object; an empty one when there is no file or it is not

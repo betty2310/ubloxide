@@ -13,6 +13,7 @@ mod sidebar;
 mod status_bar;
 pub mod sync;
 mod tab;
+mod update;
 mod workspace;
 
 pub use tab::bind_keys;
