@@ -37,6 +37,9 @@ const PANELS: [&str; 9] = [
     "pvt", "sky", "signals", "security", "spectrum", "charts", "messages", "console", "health",
 ];
 
+/// Compare of the sky plot: one pane for each receiver, in a 2×2 grid.
+const COMPARE_ARGS: [&str; 3] = ["--panel", "sky", "--compare"];
+
 /// The replay speed for the screenshots. The run1 receivers have no fix in
 /// their first 80 s. At this speed the capture is about 150 s into the
 /// recordings, where each receiver has a fix.
@@ -187,6 +190,22 @@ fn proof(args: &Args) -> Result<bool, String> {
         },
     )?;
 
+    // The worst common case of the split panes: the sky plots of all 4
+    // receivers on screen at once, so 4 panels draw in each frame.
+    step(&format!(
+        "Measure frames for {} s with the sky plots of 4 receivers side by side",
+        args.seconds
+    ));
+    let compare = bench(
+        &app,
+        &out.join("bench-compare.json"),
+        args.seconds,
+        |command| {
+            replay(command);
+            command.args(COMPARE_ARGS);
+        },
+    )?;
+
     step("Measure the idle app for 10 s");
     let idle = bench(&app, &out.join("bench-idle.json"), 10.0, |command| {
         command.arg("--bench-idle");
@@ -209,6 +228,19 @@ fn proof(args: &Args) -> Result<bool, String> {
                 Err(message) => println!("  {panel}: no screenshot: {message}"),
             }
         }
+        let file = out.join("panel-compare-sky.png");
+        let mut command = Command::new(&app);
+        command
+            .args(&recordings)
+            .args(["--speed", SCREENSHOT_SPEED])
+            .args(COMPARE_ARGS);
+        match screenshot::of_app(command, &file, Duration::from_secs(4)) {
+            Ok(()) => {
+                println!("  {}", file.display());
+                screenshots.push(file);
+            }
+            Err(message) => println!("  compare: no screenshot: {message}"),
+        }
     }
 
     let checks = [
@@ -221,6 +253,12 @@ fn proof(args: &Args) -> Result<bool, String> {
         check(
             "Frame rate with 4 receivers",
             number(&load, &["frames", "fps"])?,
+            "fps",
+            Limit::AtLeast(MIN_FPS),
+        ),
+        check(
+            "Frame rate with 4 sky plots side by side",
+            number(&compare, &["frames", "fps"])?,
             "fps",
             Limit::AtLeast(MIN_FPS),
         ),
@@ -241,11 +279,20 @@ fn proof(args: &Args) -> Result<bool, String> {
         "checks": checks.iter().map(Check::json).collect::<Vec<_>>(),
         "startup_ms": startups,
         "load": load,
+        "compare": compare,
         "idle": idle,
         "screenshots": screenshots.iter().map(|f| f.file_name().unwrap().to_string_lossy().into_owned()).collect::<Vec<_>>(),
     });
     write(&out.join("report.json"), &format!("{report:#}\n"))?;
-    let markdown = markdown(&checks, &startups, &load, &idle, &screenshots, args);
+    let markdown = markdown(
+        &checks,
+        &startups,
+        &load,
+        &compare,
+        &idle,
+        &screenshots,
+        args,
+    );
     write(&out.join("report.md"), &markdown)?;
     println!("\n{markdown}\nReport: {}", out.join("report.md").display());
     Ok(all_pass)
@@ -316,6 +363,7 @@ fn markdown(
     checks: &[Check],
     startups: &[f64],
     load: &Value,
+    compare: &Value,
     idle: &Value,
     screenshots: &[PathBuf],
     args: &Args,
@@ -353,7 +401,14 @@ fn markdown(
     ));
 
     let frames = &load["frames"];
-    let not_active = frames["while_window_not_active"].as_u64().unwrap_or(0);
+    let not_active = [load, compare]
+        .iter()
+        .map(|run| {
+            run["frames"]["while_window_not_active"]
+                .as_u64()
+                .unwrap_or(0)
+        })
+        .sum::<u64>();
     if not_active > 0 {
         text.push_str(&format!(
             "\n**The frame rate is not valid.** The window was not the active window for \
@@ -378,6 +433,28 @@ fn markdown(
         load["cpu_percent"]["mean"].as_f64().unwrap_or(f64::NAN),
         load["memory_mb"]["peak"].as_f64().unwrap_or(f64::NAN),
         load["memory_mb"]["end"].as_f64().unwrap_or(f64::NAN),
+    ));
+    let compare_frames = &compare["frames"];
+    text.push_str(&format!(
+        "\nCompare run: the same, with the sky plots of the 4 receivers in a 2×2 grid, so 4 \
+         panels draw in each frame.\n\n- Frames after warm-up: {}\n- Time between frames, ms: \
+         p50 {:.1}, p95 {:.1}, p99 {:.1}, max {:.1}\n- Frames later than 33 ms: {}\n- CPU: \
+         {:.0}% of one core (mean)\n",
+        compare_frames["after_warm_up"],
+        compare_frames["interval_ms"]["p50"]
+            .as_f64()
+            .unwrap_or(f64::NAN),
+        compare_frames["interval_ms"]["p95"]
+            .as_f64()
+            .unwrap_or(f64::NAN),
+        compare_frames["interval_ms"]["p99"]
+            .as_f64()
+            .unwrap_or(f64::NAN),
+        compare_frames["interval_ms"]["max"]
+            .as_f64()
+            .unwrap_or(f64::NAN),
+        compare_frames["slower_than_33ms"],
+        compare["cpu_percent"]["mean"].as_f64().unwrap_or(f64::NAN),
     ));
     text.push_str("\n| Receiver | Link | Bytes | UBX messages | Bad checksums | Snapshots |\n|---|---|---|---|---|---|\n");
     for receiver in load["receivers"].as_array().into_iter().flatten() {

@@ -86,9 +86,10 @@ impl Workspace {
             panes: Panes::default(),
             drop_hint: None,
             focus_handle: cx.focus_handle(),
-            // A measurement and a run that names its first panel show what
-            // the command line asks for, not the last layout.
-            saved_layout: (options.bench.is_none() && options.panel.is_none())
+            // A measurement and a run that names its first panel or asks for
+            // Compare show what the command line asks for, not the last
+            // layout.
+            saved_layout: (options.bench.is_none() && options.panel.is_none() && !options.compare)
                 .then(settings::load_layout)
                 .flatten()
                 .and_then(|value| SavedLayout::from_json(&value)),
@@ -123,6 +124,9 @@ impl Workspace {
                 },
                 cx,
             );
+        }
+        if options.compare {
+            this.compare(cx);
         }
         window.focus(&this.focus_handle, cx);
         this.bench = options

@@ -106,7 +106,8 @@ Paths are below `crates/`. `core` is `gnss-core/src`, `link` is
 `cargo xtask proof` builds the release app, replays run1 as 4 receivers, and
 writes `target/proof/<os>/report.md` with startup time, frame rate, memory,
 idle CPU, and a screenshot of each panel. It fails when a target is not met:
-startup in less than 1 s, 60 frames per second with 4 receivers, and at most
+startup in less than 1 s, 60 frames per second with 4 receivers, also with
+the sky plots of all 4 side by side in Compare, and at most
 10% of one core when idle. Startup time and frame rate are the targets that
 count for now. The idle limit is wide because GPUI on Windows wakes one thread
 at each display refresh. Memory has no target; the report shows it.

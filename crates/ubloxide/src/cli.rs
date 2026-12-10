@@ -19,6 +19,7 @@ Each source opens in its own tab.
   --record DIR          Record all live receivers into a new folder in DIR
   --panel NAME          Show this panel first: pvt, sky, signals, security,
                         spectrum, charts, messages, console, or health
+  --compare             Show the first panel of all receivers side by side
 
 Measurement, used by `cargo xtask proof`:
   --bench SECONDS       Measure frames, memory, and CPU, then quit
@@ -32,6 +33,8 @@ pub struct Options {
     pub sources: Vec<SourceSpec>,
     pub record_dir: Option<PathBuf>,
     pub panel: Option<PanelId>,
+    /// Start with one pane for each receiver, as Compare does.
+    pub compare: bool,
     pub bench: Option<BenchOptions>,
 }
 
@@ -48,6 +51,7 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Options, String> 
             "--help" | "-h" => return Err("ubloxide: a viewer for u-blox receivers.".to_owned()),
             "--speed" => speed = number(&arg, &value()?)?,
             "--loop" => looping = true,
+            "--compare" => options.compare = true,
             "--tcp" => options.sources.push(SourceSpec::Tcp { address: value()? }),
             "--serial" => {
                 let value = value()?;
@@ -110,7 +114,7 @@ mod tests {
     fn reads_sources_in_tab_order_with_files_first() {
         let options = parse_line(
             "a.ubx --tcp 10.0.0.2:2101 --speed 10 b.ubx --loop --serial COM5@460800 \
-             --serial /dev/cu.usbmodem1 --panel sky --record out",
+             --serial /dev/cu.usbmodem1 --panel sky --compare --record out",
         )
         .unwrap();
         let file = |path: &str| SourceSpec::File {
@@ -137,6 +141,7 @@ mod tests {
             ]
         );
         assert_eq!(options.panel, Some(PanelId::Sky));
+        assert!(options.compare);
         assert_eq!(options.record_dir, Some("out".into()));
         assert_eq!(options.bench, None);
     }

@@ -83,7 +83,8 @@ cargo test --workspace
 `cargo xtask proof` measures the release app with 4 replayed receivers and
 writes `target/proof/<os>/report.md` with startup time, frame rate, memory,
 idle CPU, and a screenshot of each panel. The targets are a start in less than
-1 s, 60 frames per second, and at most 10% of one core when idle. Memory is
+1 s, 60 frames per second (also with the sky plots of all 4 receivers side by
+side), and at most 10% of one core when idle. Memory is
 measured but has no target for now. Keep the app window in front during
 the run: GPUI limits a window that is not active to 30 frames per second. On
 Linux without a display, run it below `xvfb-run` with a window manager:
