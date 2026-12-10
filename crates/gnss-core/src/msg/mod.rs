@@ -21,6 +21,7 @@ pub mod nav_pvt;
 pub mod nav_sat;
 pub mod nav_sig;
 pub mod nav_status;
+pub mod rxm_rawx;
 pub mod sec_sig;
 pub mod sec_siglog;
 
@@ -37,6 +38,7 @@ pub use nav_pvt::{CarrierSolution, FixType, NavPvt};
 pub use nav_sat::{NavSat, SatInfo};
 pub use nav_sig::NavSig;
 pub use nav_status::NavStatus;
+pub use rxm_rawx::RxmRawx;
 pub use sec_sig::SecSig;
 pub use sec_siglog::SecSigLog;
 
@@ -78,6 +80,7 @@ pub enum Message {
     NavSig(NavSig),
     NavStatus(NavStatus),
     NavClock(NavClock),
+    RxmRawx(RxmRawx),
     MonRf(MonRf),
     MonSpan(MonSpan),
     MonTxBuf(MonTxBuf),
@@ -106,6 +109,7 @@ pub fn decode(frame: &Frame) -> Message {
         MessageKey::NAV_SIG => NavSig::decode(p).map(Message::NavSig),
         MessageKey::NAV_STATUS => NavStatus::decode(p).map(Message::NavStatus),
         MessageKey::NAV_CLOCK => NavClock::decode(p).map(Message::NavClock),
+        MessageKey::RXM_RAWX => RxmRawx::decode(p).map(Message::RxmRawx),
         MessageKey::MON_RF => MonRf::decode(p).map(Message::MonRf),
         MessageKey::MON_SPAN => MonSpan::decode(p).map(Message::MonSpan),
         MessageKey::MON_TXBUF => MonTxBuf::decode(p).map(Message::MonTxBuf),
@@ -130,6 +134,7 @@ impl Message {
             Self::NavSig(m) => m.fields(),
             Self::NavStatus(m) => m.fields(),
             Self::NavClock(m) => m.fields(),
+            Self::RxmRawx(m) => m.fields(),
             Self::MonRf(m) => m.fields(),
             Self::MonSpan(m) => m.fields(),
             Self::MonTxBuf(m) => m.fields(),

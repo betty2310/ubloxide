@@ -14,6 +14,7 @@ pub mod health;
 pub mod messages;
 pub mod packets;
 pub mod pvt;
+pub mod raw;
 pub mod security;
 pub mod series;
 pub mod signals;
@@ -44,6 +45,7 @@ pub struct ReceiverState {
     pub pvt: pvt::PvtStore,
     pub sky: sky::SkyStore,
     pub signals: signals::SignalStore,
+    pub raw: raw::RawStore,
     pub security: security::SecurityStore,
     pub spectrum: spectrum::SpectrumStore,
     pub series: series::SeriesStore,
@@ -59,6 +61,7 @@ impl ReceiverState {
         self.pvt.apply(cx);
         self.sky.apply(cx);
         self.signals.apply(cx);
+        self.raw.apply(cx);
         self.security.apply(cx);
         self.spectrum.apply(cx);
         self.series.apply(cx);
