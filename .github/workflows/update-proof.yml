@@ -1,0 +1,40 @@
+name: Update proof
+
+# Proof only, on the proof/new-version branch. Never merge this file.
+# Takes the Windows zip of an older and a newer build from two Release runs
+# and updates the older app to the newer one through the title bar.
+on:
+  push:
+    branches: [proof/new-version]
+    paths: [.github/workflows/update-proof.yml, .github/proof/**]
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      OLD_RUN: "48717490545"
+      NEW_RUN: "48717479996"
+    steps:
+      - uses: actions/checkout@v4
+      - name: Download the two zips
+        shell: pwsh
+        run: |
+          gh run download $env:OLD_RUN -R $env:GITHUB_REPOSITORY -n package-windows -D old
+          gh run download $env:NEW_RUN -R $env:GITHUB_REPOSITORY -n package-windows -D new
+          Get-ChildItem -Recurse old, new | Format-Table FullName, Length
+      - name: Update the old app through the title bar
+        shell: pwsh
+        run: |
+          $old = (Get-ChildItem old -Filter *.zip).FullName
+          $new = (Get-ChildItem new -Filter *.zip).FullName
+          ./.github/proof/update-proof-windows.ps1 -OldZip $old -NewZip $new -Out "$PWD/shots"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: update-proof-windows
+          path: shots/
