@@ -29,3 +29,12 @@ serde_json = "1"
 # client with rustls.
 ureq = "3.6"
 semver = "1"
+# The update install. sha2 0.10 and flate2 are already in the build through
+# GPUI. self-replace is the part of the self_update crate that swaps a
+# running exe; the rest of self_update (its GitHub backend and terminal
+# progress bar) has no use here.
+sha2 = "0.10"
+self-replace = "1.5"
+zip = { version = "9", default-features = false, features = ["deflate-flate2"] }
+tar = "0.4"
+flate2 = "1"

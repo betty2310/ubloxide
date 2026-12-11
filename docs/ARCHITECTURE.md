@@ -107,7 +107,7 @@ Paths are below `crates/`. `core` is `gnss-core/src`, `link` is
 | 10. Replay timeline | `link/source/file.rs`, `core/playback.rs`, `core/time_index.rs`, `core/state/events.rs`, `app/panels/timeline.rs`, new `app/app/sync.rs` | Fix markers: nothing. Jamming and spoofing markers: slice 7. |
 | 11. Final proof | `xtask/`, `app/harness/`, `.github/workflows/proof.yml` | all slices, and a recording with all messages on |
 | 12. Raw measurements | `core/msg/rxm_rawx.rs`, `core/state/raw.rs`, `app/panels/raw.rs` | nothing |
-| 13. Update notice | `app/app/update.rs`, the "Write latest.json" step of `.github/workflows/release.yml` | nothing |
+| 13. Update | `app/app/update.rs`, `app/app/update/`, the "Write latest.json" step of `.github/workflows/release.yml` | nothing |
 | 14. Reset | `link/tasks/reset.rs`, `app/app/reset.rs` | slice 2, to turn the messages on again after a restart |
 
 ## Proof
