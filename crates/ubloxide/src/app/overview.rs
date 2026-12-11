@@ -43,6 +43,7 @@ pub fn summarize(snapshot: &Snapshot) -> Summary {
         spoofing: snapshot.state.security.spoofing,
         problem: match &snapshot.link.state {
             LinkState::Failed(why) => Some(why.clone()),
+            LinkState::Reconnecting(why) => Some(format!("Reconnecting: {why}")),
             LinkState::Connecting | LinkState::Open | LinkState::Ended => {
                 snapshot.link.recording_error.clone()
             }

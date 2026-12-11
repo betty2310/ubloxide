@@ -131,6 +131,7 @@ fn receiver_state(tab: &OpenReceiver, cx: &App) -> Vec<AnyElement> {
     let link_state = match &link.state {
         LinkState::Connecting => Some((theme.warning, "Connecting".to_owned())),
         LinkState::Open => None,
+        LinkState::Reconnecting(why) => Some((theme.warning, format!("Reconnecting: {why}"))),
         LinkState::Ended => Some((theme.muted_foreground, "End of file".to_owned())),
         LinkState::Failed(why) => Some((theme.danger, format!("Failed: {why}"))),
     };
