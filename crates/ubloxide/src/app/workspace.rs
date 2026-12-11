@@ -970,7 +970,7 @@ impl Render for Workspace {
                         )
                         .child(restart_menu(live, cx))
                         .child(record)
-                        .children(update::title_bar_item(&self.updater, cx))
+                        .children(update::title_bar_item(&self.updater, recording, cx))
                         .child(settings_menu(self.updater.clone())),
                 ),
         );

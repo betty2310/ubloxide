@@ -1,17 +1,23 @@
-//! Tells the user when a newer release is out. Once a day the app reads the
-//! `latest.json` that the release job uploads with the packages, and a
-//! button in the title bar names the new version. The app installs nothing:
-//! Download opens the package of this system in the browser.
+//! Tells the user when a newer release is out and installs it. Once a day
+//! the app reads the `latest.json` that the release job uploads with the
+//! packages, and a button in the title bar names the new version. Install
+//! update downloads the package of this system, checks its SHA-256, and puts
+//! it in place of the running app (`install.rs`). The title bar then offers
+//! Restart to update.
+
+mod install;
 
 use std::time::Duration;
 
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenu, PopupMenuItem};
-use gpui_kit::component::{ActiveTheme as _, IconName, Sizable as _};
+use gpui_kit::component::progress::ProgressCircle;
+use gpui_kit::component::{ActiveTheme as _, Disableable as _, IconName, Sizable as _, h_flex};
 use gpui_kit::*;
 use semver::Version;
 use serde_json::{Value, json};
 
+use self::install::{Installed, Step};
 use crate::settings;
 
 /// GitHub sends this link to the newest release that is not a pre-release.
@@ -19,6 +25,9 @@ use crate::settings;
 /// each address does not apply.
 const LATEST_URL: &str =
     "https://github.com/betty2310/ubloxide/releases/latest/download/latest.json";
+/// Reads `latest.json` from another place, such as a test server. A test of
+/// the install serves a newer package with it.
+const LATEST_URL_VAR: &str = "UBLOXIDE_UPDATE_URL";
 /// The first check waits, so that it does not slow the start.
 const FIRST_CHECK_DELAY: Duration = Duration::from_secs(5);
 const CHECK_INTERVAL: Duration = Duration::from_secs(24 * 60 * 60);
@@ -39,9 +48,15 @@ const ASSET: &str = if cfg!(target_os = "macos") {
 struct Release {
     version: Version,
     notes_url: SharedString,
-    /// The package of this system, or the release page when `latest.json`
-    /// has no package for it.
-    download_url: SharedString,
+    /// The package of this system. None when `latest.json` has no package
+    /// with a checksum for it; the user then gets the release page.
+    package: Option<Package>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+struct Package {
+    url: String,
+    sha256: String,
 }
 
 impl Release {
@@ -49,15 +64,26 @@ impl Release {
         let value: Value = serde_json::from_str(text).ok()?;
         let version = Version::parse(value.get("version")?.as_str()?).ok()?;
         let notes_url: SharedString = value.get("notes_url")?.as_str()?.to_owned().into();
-        let download_url = value
-            .pointer(&format!("/assets/{ASSET}/url"))
-            .and_then(Value::as_str)
-            .map_or_else(|| notes_url.clone(), |url| url.to_owned().into());
+        let package = value
+            .pointer(&format!("/assets/{ASSET}"))
+            .and_then(|asset| {
+                Some(Package {
+                    url: asset.get("url")?.as_str()?.to_owned(),
+                    sha256: asset.get("sha256")?.as_str()?.to_owned(),
+                })
+            });
         Some(Self {
             version,
             notes_url,
-            download_url,
+            package,
         })
+    }
+
+    /// The package of this system in the browser, or the release page.
+    fn download_url(&self) -> String {
+        self.package
+            .as_ref()
+            .map_or_else(|| self.notes_url.to_string(), |package| package.url.clone())
     }
 }
 
@@ -77,7 +103,8 @@ fn fetch_latest() -> Option<Release> {
         .timeout_global(Some(REQUEST_TIMEOUT))
         .build()
         .into();
-    let mut response = agent.get(LATEST_URL).call().ok()?;
+    let url = std::env::var(LATEST_URL_VAR).unwrap_or_else(|_| LATEST_URL.to_owned());
+    let mut response = agent.get(&url).call().ok()?;
     let text = response.body_mut().read_to_string().ok()?;
     Release::from_json(&text)
 }
@@ -88,6 +115,18 @@ enum Status {
     Available(Release),
     UpToDate,
     Failed,
+    Installing(Release, Step),
+    /// The new version is in place and runs after a restart.
+    Installed(Release, Installed),
+    InstallFailed(Release, SharedString),
+}
+
+impl Status {
+    /// An install that runs or waits for the restart. A check must not
+    /// replace it.
+    fn installs(&self) -> bool {
+        matches!(self, Self::Installing(..) | Self::Installed(..))
+    }
 }
 
 pub struct Updater {
@@ -100,6 +139,7 @@ pub struct Updater {
     poll: Option<Task<()>>,
     check: Option<Task<()>>,
     hide_result: Option<Task<()>>,
+    install: Option<Task<()>>,
 }
 
 impl Updater {
@@ -119,6 +159,7 @@ impl Updater {
             poll: None,
             check: None,
             hide_result: None,
+            install: None,
         };
         this.set_polling(cx);
         this
@@ -144,6 +185,9 @@ impl Updater {
     }
 
     fn start_check(&mut self, manual: bool, cx: &mut Context<Self>) {
+        if self.status.installs() {
+            return;
+        }
         if manual {
             self.status = Status::Checking;
             self.hide_result = None;
@@ -157,6 +201,9 @@ impl Updater {
     }
 
     fn finish_check(&mut self, latest: Option<Release>, manual: bool, cx: &mut Context<Self>) {
+        if self.status.installs() {
+            return;
+        }
         let current = current_version();
         self.status = match latest {
             Some(release) if offer(&release.version, &current, self.skipped.as_ref(), manual) => {
@@ -179,6 +226,61 @@ impl Updater {
             }));
         }
         cx.notify();
+    }
+
+    /// Downloads and installs `release` on the background executor. The
+    /// title bar shows each step.
+    fn start_install(&mut self, release: Release, cx: &mut Context<Self>) {
+        let Some(package) = release.package.clone() else {
+            return;
+        };
+        let (progress, steps) = async_channel::bounded(1);
+        let start = Step::Downloading {
+            received: 0,
+            total: None,
+        };
+        self.status = Status::Installing(release.clone(), start);
+        // The result of an earlier check must not hide the install.
+        self.hide_result = None;
+        cx.notify();
+        let job = cx.background_spawn(async move { install::install(&package, &progress) });
+        self.install = Some(cx.spawn(async move |this, cx| {
+            // The channel holds only the newest step, and it closes when the
+            // job ends.
+            while let Ok(step) = steps.recv().await {
+                let shown = this.update(cx, |this, cx| {
+                    if let Status::Installing(_, shown) = &mut this.status {
+                        *shown = step;
+                        cx.notify();
+                    }
+                });
+                if shown.is_err() {
+                    return;
+                }
+            }
+            let result = job.await;
+            let _ = this.update(cx, |this, cx| {
+                this.status = match result {
+                    Ok(installed) => Status::Installed(release, installed),
+                    Err(error) => Status::InstallFailed(release, error.into()),
+                };
+                cx.notify();
+            });
+        }));
+    }
+
+    /// Starts the new version and quits this one.
+    fn restart(&mut self, cx: &mut Context<Self>) {
+        let Status::Installed(release, installed) = &self.status else {
+            return;
+        };
+        match install::relaunch(installed) {
+            Ok(()) => cx.quit(),
+            Err(error) => {
+                self.status = Status::InstallFailed(release.clone(), error.into());
+                cx.notify();
+            }
+        }
     }
 
     fn skip(&mut self, version: Version, cx: &mut Context<Self>) {
@@ -204,13 +306,16 @@ impl Updater {
     }
 }
 
-/// The item of the title bar: the button of a new version, or the result of
-/// a check by hand. Nothing when there is nothing to say.
-pub fn title_bar_item(updater: &Entity<Updater>, cx: &App) -> Option<AnyElement> {
+/// The item of the title bar: the button of a new version, the progress of
+/// an install, the restart, or the result of a check by hand. Nothing when
+/// there is nothing to say. `recording` holds the restart back, because a
+/// restart stops the recording.
+pub fn title_bar_item(updater: &Entity<Updater>, recording: bool, cx: &App) -> Option<AnyElement> {
+    let muted = cx.theme().muted_foreground;
     let text = |text: SharedString| {
         div()
             .text_xs()
-            .text_color(cx.theme().muted_foreground)
+            .text_color(muted)
             .child(text)
             .into_any_element()
     };
@@ -224,6 +329,49 @@ pub fn title_bar_item(updater: &Entity<Updater>, cx: &App) -> Option<AnyElement>
         Status::Available(release) => {
             Some(available_button(updater.clone(), release.clone()).into_any_element())
         }
+        Status::Installing(release, step) => {
+            let (label, percent) = progress_label(&release.version, *step);
+            Some(
+                h_flex()
+                    .gap_1p5()
+                    .child(
+                        ProgressCircle::new("update-progress")
+                            .xsmall()
+                            .value(percent),
+                    )
+                    .child(text(label.into()))
+                    .into_any_element(),
+            )
+        }
+        Status::Installed(release, _) => {
+            Some(restart_button(updater.clone(), &release.version, recording).into_any_element())
+        }
+        Status::InstallFailed(release, error) => {
+            Some(failed_button(updater.clone(), release.clone(), error.clone()).into_any_element())
+        }
+    }
+}
+
+/// The text of an install step and its percent for the progress circle.
+/// Without the size of the download, the circle stays empty and the text
+/// counts the megabytes.
+fn progress_label(version: &Version, step: Step) -> (String, f32) {
+    match step {
+        Step::Downloading {
+            received,
+            total: Some(total),
+        } if total > 0 => {
+            let percent = (received.min(total) * 100 / total) as f32;
+            (format!("Downloading {version}… {percent:.0}%"), percent)
+        }
+        Step::Downloading { received, .. } => (
+            format!(
+                "Downloading {version}… {:.1} MB",
+                received as f64 / 1_000_000.
+            ),
+            0.,
+        ),
+        Step::Installing => (format!("Installing {version}…"), 100.),
     }
 }
 
@@ -235,31 +383,106 @@ fn available_button(updater: Entity<Updater>, release: Release) -> impl IntoElem
         .label(format!("{} available", release.version))
         .tooltip("A new version of ubloxide is out")
         .dropdown_menu_with_anchor(Anchor::TopRight, move |menu: PopupMenu, _, _| {
-            let Release {
-                version,
-                notes_url,
-                download_url,
-            } = release.clone();
-            let updater = updater.clone();
+            let version = release.version.clone();
+            let menu = menu.min_w(px(260.)).label(format!(
+                "ubloxide {version} is available. You have {}.",
+                current_version()
+            ));
+            // Without a package and checksum for this system, the browser
+            // opens the release page.
+            let menu = if release.package.is_some() {
+                let (updater, release) = (updater.clone(), release.clone());
+                menu.item(
+                    PopupMenuItem::new("Install update").on_click(move |_, _, cx| {
+                        let release = release.clone();
+                        updater.update(cx, |updater, cx| updater.start_install(release, cx));
+                    }),
+                )
+            } else {
+                let url = release.download_url();
+                menu.item(
+                    PopupMenuItem::new("Download").on_click(move |_, _, cx| cx.open_url(&url)),
+                )
+            };
+            let (updater, notes_url) = (updater.clone(), release.notes_url.clone());
+            menu.item(
+                PopupMenuItem::new("Release notes")
+                    .on_click(move |_, _, cx| cx.open_url(&notes_url)),
+            )
+            .separator()
+            .item(
+                PopupMenuItem::new("Skip this version").on_click(move |_, _, cx| {
+                    let version = version.clone();
+                    updater.update(cx, |updater, cx| updater.skip(version, cx));
+                }),
+            )
+        })
+}
+
+fn restart_button(
+    updater: Entity<Updater>,
+    version: &Version,
+    recording: bool,
+) -> impl IntoElement {
+    let button = Button::new("update-restart")
+        .primary()
+        .small()
+        .icon(IconName::ArrowUp)
+        .label("Restart to update");
+    if recording {
+        button
+            .disabled(true)
+            .tooltip(format!("Stop the recording, then restart to use {version}"))
+    } else {
+        button
+            .tooltip(format!(
+                "ubloxide {version} is installed. Restart to use it."
+            ))
+            .on_click(move |_, _, cx| updater.update(cx, |updater, cx| updater.restart(cx)))
+    }
+}
+
+fn failed_button(
+    updater: Entity<Updater>,
+    release: Release,
+    error: SharedString,
+) -> impl IntoElement {
+    Button::new("update-failed")
+        .ghost()
+        .small()
+        .icon(IconName::TriangleAlert)
+        .label("Update failed")
+        .tooltip("ubloxide could not install the update")
+        .dropdown_menu_with_anchor(Anchor::TopRight, move |menu: PopupMenu, _, _| {
+            let (retry, release) = (updater.clone(), release.clone());
+            let url = release.download_url();
+            let notes_url = release.notes_url.clone();
+            // A menu label does not wrap, and the reason can be long.
+            let reason = error.clone();
             menu.min_w(px(260.))
-                .label(format!(
-                    "ubloxide {version} is available. You have {}.",
-                    current_version()
-                ))
                 .item(
-                    PopupMenuItem::new("Download")
-                        .on_click(move |_, _, cx| cx.open_url(&download_url)),
+                    PopupMenuItem::element(move |_, _| {
+                        div()
+                            .w(px(340.))
+                            .py_1()
+                            .whitespace_normal()
+                            .child(reason.clone())
+                    })
+                    .accessibility_label(error.clone())
+                    .disabled(true),
+                )
+                .separator()
+                .item(PopupMenuItem::new("Try again").on_click(move |_, _, cx| {
+                    let release = release.clone();
+                    retry.update(cx, |updater, cx| updater.start_install(release, cx));
+                }))
+                .item(
+                    PopupMenuItem::new("Download in the browser")
+                        .on_click(move |_, _, cx| cx.open_url(&url)),
                 )
                 .item(
                     PopupMenuItem::new("Release notes")
                         .on_click(move |_, _, cx| cx.open_url(&notes_url)),
-                )
-                .separator()
-                .item(
-                    PopupMenuItem::new("Skip this version").on_click(move |_, _, cx| {
-                        let version = version.clone();
-                        updater.update(cx, |updater, cx| updater.skip(version, cx));
-                    }),
                 )
         })
 }
@@ -289,7 +512,7 @@ pub fn menu_items(menu: PopupMenu, updater: &Entity<Updater>, cx: &App) -> Popup
 mod tests {
     use semver::Version;
 
-    use super::{ASSET, Release, offer};
+    use super::{ASSET, Package, Release, offer};
 
     fn version(text: &str) -> Version {
         Version::parse(text).unwrap()
@@ -326,14 +549,27 @@ mod tests {
         );
         let release = Release::from_json(&text).unwrap();
         assert_eq!(release.version, version("0.1.5"));
-        assert_eq!(release.download_url.as_ref(), "https://example.com/pkg");
+        assert_eq!(
+            release.package,
+            Some(Package {
+                url: "https://example.com/pkg".into(),
+                sha256: "ab".into(),
+            })
+        );
+        assert_eq!(release.download_url(), "https://example.com/pkg");
 
         let no_asset =
             format!(r#"{{ "version": "0.1.5", "notes_url": "{notes}", "assets": {{}} }}"#);
-        assert_eq!(
-            Release::from_json(&no_asset).unwrap().download_url.as_ref(),
-            notes
+        let release = Release::from_json(&no_asset).unwrap();
+        assert_eq!(release.package, None);
+        assert_eq!(release.download_url(), notes);
+
+        // A package without a checksum is not installed.
+        let no_checksum = format!(
+            r#"{{ "version": "0.1.5", "notes_url": "{notes}",
+                 "assets": {{ "{ASSET}": {{ "url": "https://example.com/pkg" }} }} }}"#
         );
+        assert_eq!(Release::from_json(&no_checksum).unwrap().package, None);
 
         assert_eq!(Release::from_json(r#"{ "version": "five" }"#), None);
     }

@@ -28,7 +28,9 @@ codesign --force --sign - "$app"
 codesign --verify --strict "$app"
 
 # The window that opens from the disk image shows the app next to a link to
-# Applications, so the user drags one onto the other.
+# Applications, so the user drags one onto the other. The in-app update
+# mounts the image and copies ubloxide.app from its top folder
+# (crates/ubloxide/src/app/update/install.rs).
 ln -s /Applications "$stage/Applications"
 dmg="$out/ubloxide-$version-macos-universal.dmg"
 hdiutil create -volname "ubloxide $version" -srcfolder "$stage" -fs HFS+ -format UDZO -ov "$dmg"

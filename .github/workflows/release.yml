@@ -70,6 +70,8 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       # crates/ubloxide/build.rs puts the icon into the exe.
       - run: cargo build --release --locked -p ubloxide
+      # The in-app update takes ubloxide.exe from the zip, in any folder
+      # (crates/ubloxide/src/app/update/install.rs).
       - name: Package
         shell: pwsh
         run: |
@@ -99,7 +101,8 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - run: cargo build --release --locked -p ubloxide
       # The folders match ~/.local and /usr/local, so one tar command installs
-      # the app, its menu entry, and its icon.
+      # the app, its menu entry, and its icon. The in-app update takes
+      # bin/ubloxide from the archive and replaces only the exe.
       - name: Package
         run: |
           name="ubloxide-${{ needs.version.outputs.version }}-linux-x86_64"
@@ -135,8 +138,10 @@ jobs:
           (cd dist && sha256sum -- * > SHA256SUMS.txt && cat SHA256SUMS.txt)
           sed "s/@VERSION@/$VERSION/g" packaging/release-notes.md > notes.md
       # The app reads latest.json of the newest release to tell the user about
-      # a new version (crates/ubloxide/src/app/update.rs). The keys of
-      # "assets" must match the names that the app looks for.
+      # a new version and to install it (crates/ubloxide/src/app/update.rs).
+      # The keys of "assets" must match the names that the app looks for, and
+      # the app installs a package only when its sha256 matches. Apps from
+      # 0.1.5 on read this file, so keep these keys and add new ones only.
       - name: Write latest.json
         run: |
           base="https://github.com/$GITHUB_REPOSITORY/releases"

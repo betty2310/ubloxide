@@ -11,7 +11,34 @@ and SHA-256 of each package. Once a day the app reads it from the newest
 release that is not a pre-release, and the title bar shows a button when the
 version is newer (`crates/ubloxide/src/app/update.rs`). The repository must
 stay public, or the app cannot read the file. A change to the package names
-must also change the names in the "Write latest.json" step.
+must also change the names in the "Write latest.json" step. Apps from 0.1.5
+on read the file, so keep its keys.
+
+## In-app update
+
+From the title bar button, **Install update** downloads the package of the
+system, checks it against the SHA-256 in `latest.json`, and puts it in place
+of the running app (`crates/ubloxide/src/app/update/install.rs`). The button
+then changes to **Restart to update**, which quits and opens the new version.
+The restart waits while a recording runs.
+
+| System | What the update changes | It cannot update when |
+|---|---|---|
+| macOS | It mounts the `.dmg`, copies `ubloxide.app` next to the running app, and swaps the two folders. | The app runs from the disk image, or from a folder that macOS moved it to because the user never moved it out of Downloads ("App Translocation"). The error says to drag it to Applications. |
+| Windows | It takes `ubloxide.exe` from the `.zip`, renames the running exe, and puts the new one in its place. | The folder of the exe does not let the user write, such as `C:\Program Files`. |
+| Linux | It takes `bin/ubloxide` from the `.tar.gz` and replaces the running exe. The menu entry and the icon stay as they are. | The folder of the exe does not let the user write, such as `/usr/local/bin`. |
+
+When an update fails, the button shows the reason and offers **Download in
+the browser**. A file that the app downloads gets no quarantine flag on macOS
+and no Mark of the Web on Windows, so the new version opens with no security
+warning. The SHA-256 only shows that the download is complete and the same
+as the one that the release job built: a person who can change the release
+can change both files. To guard against that, sign each package with
+minisign and put the public key in the app.
+
+To test the install without a release, serve a `latest.json` and a package
+with a higher version from another place, and start the app with
+`UBLOXIDE_UPDATE_URL` set to the link of that `latest.json`.
 
 ## Cut a release
 
