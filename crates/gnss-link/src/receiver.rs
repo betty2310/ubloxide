@@ -12,7 +12,8 @@
 //!   between two reads of the source, which is at most 20 ms later.
 //! - When the link of a live source drops, such as when the receiver
 //!   restarts and its USB port enumerates again, the thread opens the
-//!   source again until it opens. The recording continues in the same file.
+//!   source again once it is back and settled. The recording continues in
+//!   the same file.
 
 use std::panic::{self, AssertUnwindSafe};
 use std::path::{Path, PathBuf};
@@ -40,6 +41,11 @@ const READ_BUFFER_LEN: usize = 16 * 1024;
 
 /// How often to try to open a live source again after its link dropped.
 const REOPEN_INTERVAL: Duration = Duration::from_millis(500);
+
+/// How long a port must be present without a gap before the thread opens
+/// it again. A ZED-F9P on USB can be opened 2 s after a hardware reset, but
+/// an open before about 3.5 s stops all its output until the next reset.
+const SETTLE: Duration = Duration::from_secs(4);
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct ReceiverConfig {
@@ -361,6 +367,7 @@ impl Worker {
         // A serial port opens only once at a time on Windows.
         drop(dropped);
         let mut waiting = Vec::new();
+        let mut present_since = Instant::now();
         loop {
             match self.commands.recv_timeout(REOPEN_INTERVAL) {
                 Ok(Command::StartRecording(path)) => self.start_recording(&path),
@@ -368,7 +375,15 @@ impl Worker {
                 Ok(command) => waiting.push(command),
                 Err(RecvTimeoutError::Disconnected) => return None,
                 Err(RecvTimeoutError::Timeout) => {
-                    if let Ok(source) = source::open(&self.config.source) {
+                    let present = match &self.config.source {
+                        SourceSpec::Serial { port, .. } => source::serial::is_present(port),
+                        _ => true,
+                    };
+                    if !present {
+                        present_since = Instant::now();
+                    } else if present_since.elapsed() >= SETTLE
+                        && let Ok(source) = source::open(&self.config.source)
+                    {
                         return Some((source, waiting));
                     }
                 }

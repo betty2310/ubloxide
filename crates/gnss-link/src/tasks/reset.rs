@@ -32,8 +32,8 @@ const HARDWARE_RESET: u8 = 0x00;
 
 const POLL_INTERVAL: Duration = Duration::from_millis(250);
 
-/// The receiver starts in about 1 s, and the link opens again some seconds
-/// after the USB port enumerated again.
+/// The receiver starts in about 1 s. The link opens again about 5 s after
+/// the reset: its USB port must settle first (see `receiver.rs`).
 const RESTART_TIMEOUT: Duration = Duration::from_secs(15);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

@@ -128,6 +128,20 @@ pub fn port_kind(name: &str) -> Option<PortKind> {
         .map(|port| port.kind)
 }
 
+/// True when the port is there. A port goes away while its receiver
+/// restarts or is unplugged, and comes back when the receiver enumerates on
+/// USB again.
+pub fn is_present(port: &str) -> bool {
+    if cfg!(windows) {
+        // A COM name is not a file. The list has each port that is there.
+        port_kind(port).is_some()
+    } else {
+        // Also true for a path that the list does not have, such as a link
+        // in /dev/serial/by-id, and false when the link goes away.
+        std::path::Path::new(port).exists()
+    }
+}
+
 /// The result of [`detect_baud`].
 #[derive(Clone, Debug, PartialEq)]
 pub struct Probe {

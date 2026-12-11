@@ -350,17 +350,19 @@ fn a_live_link_that_drops_opens_again_and_keeps_its_commands() {
         // The first link drops at once, as when the receiver restarts and
         // its USB port enumerates again.
         drop(listener.accept().unwrap());
+        let dropped = Instant::now();
         dropped_tx.send(()).unwrap();
-        // The receiver is back after a moment.
-        std::thread::sleep(Duration::from_millis(800));
         let (mut stream, _) = listener.accept().unwrap();
+        // A ZED-F9P stops its output when it is opened too soon after a
+        // restart, so the thread waits before it opens the link again.
+        let waited = dropped.elapsed();
         let mut sent = [0; 4];
         stream.read_exact(&mut sent).unwrap();
         stream
             .write_all(b"$GNGLL,,,,,,V,N*7A\r\n$GNGLL,,,,,,V,N*7A\r\n")
             .unwrap();
         let _ = stream.read(&mut [0; 1]);
-        sent
+        (sent, waited)
     });
 
     let handle = ReceiverHandle::spawn(ReceiverConfig::new(SourceSpec::Tcp { address }), || {});
@@ -375,5 +377,7 @@ fn a_live_link_that_drops_opens_again_and_keeps_its_commands() {
     });
     assert_eq!(snapshot.link.send_error, None);
     handle.close();
-    assert_eq!(&receiver.join().unwrap(), b"ping");
+    let (sent, waited) = receiver.join().unwrap();
+    assert_eq!(&sent, b"ping");
+    assert!(waited >= Duration::from_millis(3900), "{waited:?}");
 }
