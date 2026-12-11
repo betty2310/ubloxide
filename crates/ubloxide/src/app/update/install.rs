@@ -264,14 +264,18 @@ fn put_in_place(package: &Path, dir: &Path, _exe: &Path) -> Result<(), String> {
 #[cfg(windows)]
 fn unpack(package: &Path, dir: &Path) -> io::Result<PathBuf> {
     let mut zip = zip::ZipArchive::new(File::open(package)?)?;
-    let name = zip
-        .file_names()
-        .find(|name| name.rsplit('/').next() == Some("ubloxide.exe"))
-        .map(str::to_owned)
-        .ok_or_else(|| io::Error::other("the package has no ubloxide.exe"))?;
-    let path = dir.join("ubloxide.exe");
-    io::copy(&mut zip.by_name(&name)?, &mut File::create(&path)?)?;
-    Ok(path)
+    for index in 0..zip.len() {
+        let mut file = zip.by_index(index)?;
+        if file
+            .enclosed_name()
+            .is_some_and(|name| name.file_name().is_some_and(|name| name == "ubloxide.exe"))
+        {
+            let path = dir.join("ubloxide.exe");
+            io::copy(&mut file, &mut File::create(&path)?)?;
+            return Ok(path);
+        }
+    }
+    Err(io::Error::other("the package has no ubloxide.exe"))
 }
 
 /// Takes `bin/ubloxide` out of the `.tar.gz`.
