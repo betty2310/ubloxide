@@ -44,6 +44,9 @@ The serial source is not tested with a receiver yet. `docs/ARCHITECTURE.md` says
 - **Record everything.** Connect over USB or UART, turn on all UBX and NMEA
   messages with one click, and write plain `.ubx` files that u-center and
   PyGPSClient can open. One Record button records all receivers.
+- **Start fresh between runs.** A cold, warm, or hot start of one live
+  receiver or of all of them. The app reconnects after the restart and shows
+  the time to first fix.
 - **Live views that also play files.** Message monitor, PVT panel, sky plot,
   C/N0 per signal, raw measurements (RXM-RAWX), signal security (SEC-SIG,
   SEC-SIGLOG, MON-RF), spectrum (MON-SPAN), time charts, and a replay

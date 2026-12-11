@@ -10,6 +10,7 @@ use std::time::{Duration, Instant};
 
 use gnss_link::session::{self, Session};
 use gnss_link::source;
+use gnss_link::tasks::reset::ResetKind;
 use gnss_link::{ReceiverConfig, RecordingStatus, SourceSpec};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenu, PopupMenuItem};
@@ -574,6 +575,25 @@ impl Workspace {
         cx.notify();
     }
 
+    /// Sends a cold, warm, or hot start to the receiver at `ix`, or to each
+    /// live receiver when `ix` is None.
+    pub fn reset_receivers(&mut self, ix: Option<usize>, kind: ResetKind, cx: &mut Context<Self>) {
+        let mut sent = 0;
+        for (at, open) in self.open.iter_mut().enumerate() {
+            let live = open.receiver().read(cx).source().is_live();
+            if live && ix.is_none_or(|ix| ix == at) {
+                open.reset(kind, cx);
+                sent += 1;
+            }
+        }
+        // The status bar and the sidebar show the restart of each receiver.
+        if ix.is_none() {
+            let receivers = if sent == 1 { "receiver" } else { "receivers" };
+            self.notice = Some(format!("{} sent to {sent} {receivers}.", kind.label()).into());
+        }
+        cx.notify();
+    }
+
     /// Closes the receiver and its tabs. Dropping the last handle of the
     /// receiver stops its thread.
     pub fn close_receiver(&mut self, ix: usize, cx: &mut Context<Self>) {
@@ -669,6 +689,32 @@ impl Workspace {
             menu
         })
     }
+}
+
+/// The menu that restarts all live receivers: a cold, warm, or hot start.
+fn restart_menu(any_live: bool, cx: &mut Context<Workspace>) -> impl IntoElement + use<> {
+    let workspace = cx.entity().downgrade();
+    Button::new("restart")
+        .small()
+        .outline()
+        .label("Restart")
+        .dropdown_caret(true)
+        .disabled(!any_live)
+        .tooltip(if any_live {
+            "Cold, warm, or hot start of all live receivers"
+        } else {
+            "Connect a receiver to restart it"
+        })
+        .dropdown_menu_with_anchor(Anchor::TopRight, move |menu: PopupMenu, _, _| {
+            let mut menu = menu.min_w(px(220.)).label("All live receivers");
+            for kind in ResetKind::ALL {
+                let workspace = workspace.clone();
+                menu = menu.item(PopupMenuItem::new(kind.label()).on_click(move |_, _, cx| {
+                    let _ = workspace.update(cx, |this, cx| this.reset_receivers(None, kind, cx));
+                }));
+            }
+            menu
+        })
 }
 
 /// The menu of the theme, the font, and the updates.
@@ -906,6 +952,7 @@ impl Render for Workspace {
                                 .label("Open file")
                                 .on_click(cx.listener(|this, _, _, cx| this.open_files(cx))),
                         )
+                        .child(restart_menu(any_live, cx))
                         .child(record)
                         .children(update::title_bar_item(&self.updater, cx))
                         .child(settings_menu(self.updater.clone())),

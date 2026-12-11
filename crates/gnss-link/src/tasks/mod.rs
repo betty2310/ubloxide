@@ -2,3 +2,4 @@
 
 pub mod identify;
 pub mod msgout;
+pub mod reset;

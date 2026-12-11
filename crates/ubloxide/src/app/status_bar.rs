@@ -4,12 +4,14 @@
 
 use gnss_link::LinkState;
 use gnss_link::task::TaskState;
+use gnss_link::tasks::reset::ResetKind;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{ActiveTheme as _, IconName, Sizable as _, h_flex};
 use gpui_kit::*;
 
 use super::overview::{self, Summary};
+use super::reset::Phase;
 use super::tab::{Mode, OpenReceiver, receiver_orb, receiver_orb_with_tip};
 use super::workspace::Workspace;
 
@@ -186,6 +188,10 @@ fn receiver_state(tab: &OpenReceiver, cx: &App) -> Vec<AnyElement> {
     // The newest report of each task, so that a done task stays visible
     // while the next one runs.
     for (ix, task) in link.tasks.iter().enumerate() {
+        // The reset has its own part below.
+        if ResetKind::of_task(task.name).is_some() {
+            continue;
+        }
         // Only the reason of a failure can be long. A short state stays
         // whole, so the long texts give way first.
         let part = match &task.state {
@@ -196,6 +202,18 @@ fn receiver_state(tab: &OpenReceiver, cx: &App) -> Vec<AnyElement> {
             }
         };
         parts.push(part);
+    }
+    if let Some(reset) = &summary.reset {
+        let text = long_text("status-reset", reset.text());
+        // Only the reason of a failure can be long.
+        let part = match reset.phase {
+            Phase::Restarting | Phase::Acquiring(_) => {
+                text.flex_shrink_0().text_color(theme.warning)
+            }
+            Phase::FirstFix(_) => text.flex_shrink_0().text_color(theme.success),
+            Phase::Failed(_) => text.text_color(theme.danger),
+        };
+        parts.push(part.into_any_element());
     }
     if let Some(summary) = tab.setup().read(cx).summary() {
         parts.push(long_text("status-setup", summary).into_any_element());

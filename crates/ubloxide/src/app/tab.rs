@@ -8,6 +8,7 @@
 use std::collections::HashMap;
 use std::rc::Rc;
 
+use gnss_link::tasks::reset::ResetKind;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenu};
 use gpui_kit::component::tab::{Tab, TabBar};
@@ -22,6 +23,7 @@ use super::empty_state;
 use super::message_setup::ReceiverSetup;
 use super::panes::{self, Axis, Node, Pane, PaneId, Panes, Place, Side};
 use super::receiver::Receiver;
+use super::reset;
 use super::workspace::Workspace;
 use crate::panels::PanelId;
 use crate::panels::timeline::Timeline;
@@ -93,6 +95,8 @@ pub struct OpenReceiver {
     color_ix: usize,
     /// The sidebar shows the items of the receiver.
     pub expanded: bool,
+    /// Polls the receiver after a reset until it has a fix again.
+    reset_poll: Option<Task<()>>,
     /// Redraws the window when the receiver has news.
     _redraw: Subscription,
 }
@@ -107,6 +111,7 @@ impl OpenReceiver {
             panels: HashMap::new(),
             color_ix,
             expanded: true,
+            reset_poll: None,
         }
     }
 
@@ -116,6 +121,19 @@ impl OpenReceiver {
 
     pub fn setup(&self) -> &Entity<ReceiverSetup> {
         &self.setup
+    }
+
+    /// Sends a cold, warm, or hot start to the receiver.
+    pub fn reset(&mut self, kind: ResetKind, cx: &mut App) {
+        self.reset_poll = Some(reset::start(&self.receiver, kind, cx));
+        // The receiver loads its configuration from flash at the restart, so
+        // the outputs that the message setup turned on in RAM are off again.
+        // Turn them on again after the restart, so that a recording keeps all
+        // messages. The setup keeps the values it saved first.
+        let setup = self.setup.read(cx);
+        if setup.has_saved() {
+            setup.all_messages_on(cx);
+        }
     }
 
     pub fn color(&self, cx: &App) -> Hsla {

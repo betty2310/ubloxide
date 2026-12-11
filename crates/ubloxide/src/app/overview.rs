@@ -11,6 +11,7 @@ use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{ActiveTheme as _, h_flex};
 use gpui_kit::*;
 
+use super::reset::{self, Phase, ResetStatus};
 use crate::theme::{self, icons};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -23,6 +24,8 @@ pub struct Summary {
     pub spoofing: Level,
     /// Why the link does not deliver data, when it does not.
     pub problem: Option<String>,
+    /// The newest cold, warm, or hot start, and how far it is.
+    pub reset: Option<ResetStatus>,
 }
 
 impl Summary {
@@ -48,6 +51,7 @@ pub fn summarize(snapshot: &Snapshot) -> Summary {
                 snapshot.link.recording_error.clone()
             }
         },
+        reset: reset::status(snapshot),
     }
 }
 
@@ -82,8 +86,8 @@ fn mark(id: &'static str, svg: &[u8], color: Hsla, tip: String) -> Stateful<Div>
         .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
 }
 
-/// The marks after the name of a receiver: the fix, jamming, spoofing, and
-/// a link problem, as icons. RTK adds the word "RTK" or "Float", which
+/// The marks after the name of a receiver: the fix, jamming, spoofing, a
+/// restart until the first fix after it, and a link problem, as icons. RTK adds the word "RTK" or "Float", which
 /// matters most. `id` must be unique among the siblings of the marks.
 pub fn badges(id: impl Into<ElementId>, summary: &Summary, cx: &App) -> Stateful<Div> {
     let theme = cx.theme();
@@ -113,6 +117,14 @@ pub fn badges(id: impl Into<ElementId>, summary: &Summary, cx: &App) -> Stateful
             )
         })
     };
+    let reset = summary.reset.as_ref().and_then(|reset| {
+        let color = match reset.phase {
+            Phase::Restarting | Phase::Acquiring(_) => theme.warning,
+            Phase::Failed(_) => theme.danger,
+            Phase::FirstFix(_) => return None,
+        };
+        Some(mark("reset", icons::RESET, color, reset.text()))
+    });
     h_flex()
         .id(id)
         .flex_shrink_0()
@@ -127,6 +139,7 @@ pub fn badges(id: impl Into<ElementId>, summary: &Summary, cx: &App) -> Stateful
             "Spoofing",
             summary.spoofing,
         ))
+        .children(reset)
         .children(
             summary
                 .problem

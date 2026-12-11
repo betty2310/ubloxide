@@ -42,6 +42,7 @@ pub mod icons {
     pub const JAMMING: &[u8] = include_bytes!("../../assets/icons/zap.svg");
     pub const SPOOFING: &[u8] = include_bytes!("../../assets/icons/shield-alert.svg");
     pub const PROBLEM: &[u8] = include_bytes!("../../assets/icons/triangle-alert.svg");
+    pub const RESET: &[u8] = include_bytes!("../../assets/icons/rotate-ccw.svg");
 }
 
 pub fn icon(svg: &[u8]) -> Icon {

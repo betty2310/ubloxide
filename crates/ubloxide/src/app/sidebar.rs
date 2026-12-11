@@ -6,6 +6,7 @@
 //! actions of that receiver.
 
 use gnss_core::state::ReceiverState;
+use gnss_link::tasks::reset::ResetKind;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenu, PopupMenuItem};
 use gpui_kit::component::{ActiveTheme as _, Icon, IconName, Sizable as _, h_flex, v_flex};
@@ -190,7 +191,7 @@ fn section(
 }
 
 /// The actions of one receiver: identify it, turn all messages on or
-/// restore them for a live one, and close it.
+/// restore them, and restart it for a live one, and close it.
 fn receiver_menu(
     ix: usize,
     live: bool,
@@ -221,6 +222,14 @@ fn receiver_menu(
                     .item(PopupMenuItem::new("Identify").on_click(run(ReceiverSetup::identify)))
                     .item(messages)
                     .separator();
+                for kind in ResetKind::ALL {
+                    let workspace = workspace.clone();
+                    menu = menu.item(PopupMenuItem::new(kind.label()).on_click(move |_, _, cx| {
+                        let _ = workspace
+                            .update(cx, |this, cx| this.reset_receivers(Some(ix), kind, cx));
+                    }));
+                }
+                menu = menu.separator();
             }
             let workspace = workspace.clone();
             menu.item(
