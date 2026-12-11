@@ -17,8 +17,8 @@ jobs:
     runs-on: windows-latest
     env:
       GH_TOKEN: ${{ github.token }}
-      OLD_RUN: "48717490545"
-      NEW_RUN: "48717479996"
+      OLD_RUN: "48721623009"
+      NEW_RUN: "48721626910"
     steps:
       - uses: actions/checkout@v4
       - name: Download the two zips
