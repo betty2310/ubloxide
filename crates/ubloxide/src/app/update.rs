@@ -455,9 +455,20 @@ fn failed_button(
             let (retry, release) = (updater.clone(), release.clone());
             let url = release.download_url();
             let notes_url = release.notes_url.clone();
+            // A menu label does not wrap, and the reason can be long.
+            let reason = error.clone();
             menu.min_w(px(260.))
-                .max_w(px(380.))
-                .label(error.clone())
+                .item(
+                    PopupMenuItem::element(move |_, _| {
+                        div()
+                            .w(px(340.))
+                            .py_1()
+                            .whitespace_normal()
+                            .child(reason.clone())
+                    })
+                    .accessibility_label(error.clone())
+                    .disabled(true),
+                )
                 .separator()
                 .item(PopupMenuItem::new("Try again").on_click(move |_, _, cx| {
                     let release = release.clone();

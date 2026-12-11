@@ -232,7 +232,18 @@ fn put_in_place(dmg: &Path, dir: &Path, app: &Path) -> Result<(), String> {
     copied.map_err(|err| failed(&err))?;
 
     let _ = fs::remove_dir_all(&old);
-    fs::rename(app, &old).map_err(|err| failed(&err))?;
+    if let Err(err) = fs::rename(app, &old) {
+        let _ = fs::remove_dir_all(&new);
+        // App Management (macOS 13 and later) can stop an app with no
+        // Developer ID from changing an app folder, its own included.
+        return Err(if err.kind() == io::ErrorKind::PermissionDenied {
+            "macOS did not let ubloxide replace itself. Turn on ubloxide in System Settings > \
+             Privacy & Security > App Management, then try again."
+                .into()
+        } else {
+            failed(&err)
+        });
+    }
     if let Err(err) = fs::rename(&new, app) {
         let _ = fs::rename(&old, app);
         let _ = fs::remove_dir_all(&new);
