@@ -28,6 +28,7 @@ use super::overview::{self, Summary};
 use super::panes::{PaneId, Panes, Place, Side};
 use super::receiver::Receiver;
 use super::recording::{self, ToggleRecording};
+use super::reset;
 use super::tab::{self, DropHint, Mode, OpenReceiver, OpenTab};
 use super::update::{self, Updater};
 use super::{empty_state, sidebar, status_bar};
@@ -35,7 +36,7 @@ use crate::cli::Options;
 use crate::harness::Bench;
 use crate::panels::PanelId;
 use crate::settings::{self, FontChoice, Settings, ThemeChoice};
-use crate::theme::{self, palette};
+use crate::theme::{self, icons, palette};
 use crate::widgets::format::byte_count;
 
 // The mascot alone, with no tile, at three times its size in the title bar.
@@ -692,24 +693,36 @@ impl Workspace {
 }
 
 /// The menu that restarts all live receivers: a cold, warm, or hot start.
-fn restart_menu(any_live: bool, cx: &mut Context<Workspace>) -> impl IntoElement + use<> {
+/// An amber restart icon marks it, as a red dot marks Record, because it
+/// stops the navigation of every live receiver.
+fn restart_menu(live: usize, cx: &mut Context<Workspace>) -> impl IntoElement + use<> {
     let workspace = cx.entity().downgrade();
+    // Without a live receiver the button shows only its name, as Record does.
+    let icon = (live > 0).then(|| {
+        theme::icon(icons::RESET)
+            .size(px(14.))
+            .text_color(cx.theme().warning)
+    });
     Button::new("restart")
         .small()
         .outline()
-        .label("Restart")
+        .children(icon)
+        .child("Restart")
         .dropdown_caret(true)
-        .disabled(!any_live)
-        .tooltip(if any_live {
+        .disabled(live == 0)
+        .tooltip(if live > 0 {
             "Cold, warm, or hot start of all live receivers"
         } else {
             "Connect a receiver to restart it"
         })
         .dropdown_menu_with_anchor(Anchor::TopRight, move |menu: PopupMenu, _, _| {
-            let mut menu = menu.min_w(px(220.)).label("All live receivers");
+            let receivers = if live == 1 { "receiver" } else { "receivers" };
+            let mut menu = menu
+                .min_w(px(260.))
+                .label(format!("Restart {live} live {receivers}"));
             for kind in ResetKind::ALL {
                 let workspace = workspace.clone();
-                menu = menu.item(PopupMenuItem::new(kind.label()).on_click(move |_, _, cx| {
+                menu = menu.item(reset::menu_item(kind, move |_, _, cx| {
                     let _ = workspace.update(cx, |this, cx| this.reset_receivers(None, kind, cx));
                 }));
             }
@@ -878,9 +891,11 @@ impl Render for Workspace {
             (false, Some(_)) => self.recording_since = None,
             _ => {}
         }
-        let any_live = receivers
+        let live = receivers
             .iter()
-            .any(|receiver| receiver.read(cx).source().is_live());
+            .filter(|receiver| receiver.read(cx).source().is_live())
+            .count();
+        let any_live = live > 0;
         let record = Button::new("record")
             .small()
             .on_click(cx.listener(|this, _, _, cx| this.toggle_recording(cx)));
@@ -949,10 +964,11 @@ impl Render for Workspace {
                             Button::new("open")
                                 .small()
                                 .outline()
+                                .icon(IconName::FolderOpen)
                                 .label("Open file")
                                 .on_click(cx.listener(|this, _, _, cx| this.open_files(cx))),
                         )
-                        .child(restart_menu(any_live, cx))
+                        .child(restart_menu(live, cx))
                         .child(record)
                         .children(update::title_bar_item(&self.updater, cx))
                         .child(settings_menu(self.updater.clone())),

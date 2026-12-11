@@ -13,6 +13,8 @@ use gnss_core::ubx::{self, MessageKey};
 use gnss_link::task::TaskState;
 use gnss_link::tasks::reset::{Reset, ResetKind};
 use gnss_link::{Command, Snapshot};
+use gpui_kit::component::menu::PopupMenuItem;
+use gpui_kit::component::{ActiveTheme as _, v_flex};
 use gpui_kit::*;
 
 use super::receiver::Receiver;
@@ -51,6 +53,31 @@ impl ResetStatus {
             Phase::Failed(why) => format!("{name}: {why}"),
         }
     }
+}
+
+/// What a reset clears, in a few words for its menu item.
+fn clears(kind: ResetKind) -> &'static str {
+    match kind {
+        ResetKind::Cold => "Clears ephemeris, almanac, position, and time",
+        ResetKind::Warm => "Clears ephemeris, keeps almanac",
+        ResetKind::Hot => "Keeps all navigation data",
+    }
+}
+
+/// The menu item of a reset: its name, and below it what it clears.
+pub fn menu_item(
+    kind: ResetKind,
+    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> PopupMenuItem {
+    PopupMenuItem::element(move |_, cx| {
+        v_flex().py_0p5().child(kind.label()).child(
+            div()
+                .text_xs()
+                .text_color(cx.theme().muted_foreground)
+                .child(clears(kind)),
+        )
+    })
+    .on_click(on_click)
 }
 
 /// The newest reset of the receiver and how far it is.

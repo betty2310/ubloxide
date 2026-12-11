@@ -17,6 +17,7 @@ use super::connect;
 use super::message_setup::ReceiverSetup;
 use super::overview;
 use super::receiver::Receiver;
+use super::reset;
 use super::tab::{Mode, OpenReceiver, OpenTab, TabPreview, receiver_orb_with_tip};
 use super::workspace::{Workspace, device_text};
 use crate::panels::{Group, PanelId};
@@ -224,7 +225,7 @@ fn receiver_menu(
                     .separator();
                 for kind in ResetKind::ALL {
                     let workspace = workspace.clone();
-                    menu = menu.item(PopupMenuItem::new(kind.label()).on_click(move |_, _, cx| {
+                    menu = menu.item(reset::menu_item(kind, move |_, _, cx| {
                         let _ = workspace
                             .update(cx, |this, cx| this.reset_receivers(Some(ix), kind, cx));
                     }));
