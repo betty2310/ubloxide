@@ -16,6 +16,7 @@ sysinfo.workspace = true
 ureq.workspace = true
 semver.workspace = true
 sha2.workspace = true
+tempfile.workspace = true
 
 # The update unpacks the package of its system as the release workflow packs
 # it: a .zip on Windows and a .tar.gz on Linux. macOS mounts its .dmg with

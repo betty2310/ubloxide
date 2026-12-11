@@ -35,6 +35,8 @@ semver = "1"
 # progress bar) has no use here.
 sha2 = "0.10"
 self-replace = "1.5"
+# Already in the build through self-replace and GPUI.
+tempfile = "3"
 zip = { version = "9", default-features = false, features = ["deflate-flate2"] }
 tar = "0.4"
 flate2 = "1"

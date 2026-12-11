@@ -240,6 +240,8 @@ impl Updater {
             total: None,
         };
         self.status = Status::Installing(release.clone(), start);
+        // The result of an earlier check must not hide the install.
+        self.hide_result = None;
         cx.notify();
         let job = cx.background_spawn(async move { install::install(&package, &progress) });
         self.install = Some(cx.spawn(async move |this, cx| {

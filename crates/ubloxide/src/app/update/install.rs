@@ -45,15 +45,17 @@ pub fn install(package: &Package, progress: &Sender<Step>) -> Result<Installed, 
     // Find out first whether this copy can change itself, so that the user
     // does not wait for a download that cannot be installed.
     let target = target()?;
-    let dir = std::env::temp_dir().join(format!("ubloxide-update-{}", std::process::id()));
-    let _ = fs::remove_dir_all(&dir);
-    fs::create_dir_all(&dir).map_err(|err| format!("Could not make a temporary folder: {err}."))?;
-    let result = download(package, &dir, progress).and_then(|file| {
-        let _ = progress.force_send(Step::Installing);
-        put_in_place(&file, &dir, &target)
-    });
-    let _ = fs::remove_dir_all(&dir);
-    result.map(|()| Installed { path: target })
+    // A new folder with a random name that only this user can open, so that
+    // no other user can change the package after its check. It goes away
+    // when this function returns.
+    let dir = tempfile::Builder::new()
+        .prefix("ubloxide-update-")
+        .tempdir()
+        .map_err(|err| format!("Could not make a temporary folder: {err}."))?;
+    let file = download(package, dir.path(), progress)?;
+    let _ = progress.force_send(Step::Installing);
+    put_in_place(&file, dir.path(), &target)?;
+    Ok(Installed { path: target })
 }
 
 /// Downloads the package into `dir` and checks its SHA-256 on the way.
@@ -111,7 +113,6 @@ fn hex(bytes: &[u8]) -> String {
 /// Starts the new version once this process has ended, so that the two
 /// versions never run at the same time. The caller then quits the app.
 pub fn relaunch(installed: &Installed) -> Result<(), String> {
-    let args = std::env::args_os().skip(1);
     #[cfg(unix)]
     let mut command = {
         let start = if cfg!(target_os = "macos") {
@@ -128,17 +129,15 @@ pub fn relaunch(installed: &Installed) -> Result<(), String> {
             .arg("sh")
             .arg(std::process::id().to_string())
             .arg(&installed.path)
-            .args(args);
+            .args(std::env::args_os().skip(1));
         command
     };
     // Windows has no shell to wait in. The new version starts at once,
-    // while this one quits.
+    // while this one quits. It gets no arguments: a serial port that they
+    // name is still open in this process, and Windows lets only one
+    // process open it.
     #[cfg(windows)]
-    let mut command = {
-        let mut command = Command::new(&installed.path);
-        command.args(args);
-        command
-    };
+    let mut command = Command::new(&installed.path);
     command
         .stdin(Stdio::null())
         .spawn()
@@ -169,8 +168,10 @@ fn check_writable(dir: &Path) -> Result<(), String> {
 /// The app folder `ubloxide.app` that holds the running exe.
 #[cfg(target_os = "macos")]
 fn target() -> Result<PathBuf, String> {
-    let exe =
-        std::env::current_exe().map_err(|err| format!("Could not find the running app: {err}."))?;
+    // The path can be a symbolic link. The swap must change the real app.
+    let exe = std::env::current_exe()
+        .and_then(fs::canonicalize)
+        .map_err(|err| format!("Could not find the running app: {err}."))?;
     let app = exe
         .ancestors()
         .nth(3)
@@ -206,8 +207,11 @@ fn target() -> Result<PathBuf, String> {
 fn put_in_place(dmg: &Path, dir: &Path, app: &Path) -> Result<(), String> {
     let failed = |err: &dyn std::fmt::Display| format!("Could not install the update: {err}.");
     let parent = app.parent().ok_or("The app folder has no parent.")?;
-    let new = parent.join(".ubloxide-update.app");
-    let old = parent.join(".ubloxide-old.app");
+    // Names of this process only, so that an old folder that could not be
+    // removed, or a second copy of the app, does not block the swap.
+    let pid = std::process::id();
+    let new = parent.join(format!(".ubloxide-update-{pid}.app"));
+    let old = parent.join(format!(".ubloxide-old-{pid}.app"));
     let mount = dir.join("mount");
     run(Command::new("hdiutil")
         .args([
@@ -266,9 +270,17 @@ fn run(command: &mut Command) -> Result<(), String> {
 }
 
 #[cfg(not(target_os = "macos"))]
-fn put_in_place(package: &Path, dir: &Path, _exe: &Path) -> Result<(), String> {
+fn put_in_place(package: &Path, dir: &Path, exe: &Path) -> Result<(), String> {
     let new = unpack(package, dir).map_err(|err| format!("Could not unpack the update: {err}."))?;
-    self_replace::self_replace(&new).map_err(|err| format!("Could not install the update: {err}."))
+    self_replace::self_replace(&new).map_err(|err| {
+        // On Windows, self-replace moves the running exe away before it
+        // copies the new one. When the copy fails, put the checked new exe
+        // there, so that the app still opens.
+        if !exe.exists() {
+            let _ = fs::copy(&new, exe);
+        }
+        format!("Could not install the update: {err}.")
+    })
 }
 
 /// Takes `ubloxide.exe` out of the `.zip`.
