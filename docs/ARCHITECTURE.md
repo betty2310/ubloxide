@@ -38,6 +38,12 @@ source            serial port, TCP socket, or file replay    gnss-link/src/sourc
   time from the side file or the epoch count (file). It is not the
   receiver's time, which jumps under an attack. run1 has such a jump of one
   day.
+- **A live link opens again.** When a serial or TCP link drops, such as
+  when the receiver restarts and its USB port enumerates again, the thread
+  opens the source again once a serial port was present for 4 s without a
+  gap: a ZED-F9P that is opened too soon after a restart stops its output.
+  The recording goes on in the same file, and commands wait for the new
+  link.
 - **Dialogues run on the receiver thread.** A `LinkTask` sees each frame and
   can send bytes, such as "poll MON-VER and wait for the answer". The UI
   starts one with `Command::Run` and reads the result from the snapshot.
@@ -102,6 +108,7 @@ Paths are below `crates/`. `core` is `gnss-core/src`, `link` is
 | 11. Final proof | `xtask/`, `app/harness/`, `.github/workflows/proof.yml` | all slices, and a recording with all messages on |
 | 12. Raw measurements | `core/msg/rxm_rawx.rs`, `core/state/raw.rs`, `app/panels/raw.rs` | nothing |
 | 13. Update notice | `app/app/update.rs`, the "Write latest.json" step of `.github/workflows/release.yml` | nothing |
+| 14. Reset | `link/tasks/reset.rs`, `app/app/reset.rs` | slice 2, to turn the messages on again after a restart |
 
 ## Proof
 

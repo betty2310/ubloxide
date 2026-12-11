@@ -10,10 +10,14 @@
 //!   wake up and read the slot.
 //! - The UI sends [`Command`]s through a channel. The thread reads them
 //!   between two reads of the source, which is at most 20 ms later.
+//! - When the link of a live source drops, such as when the receiver
+//!   restarts and its USB port enumerates again, the thread opens the
+//!   source again once it is back and settled. The recording continues in
+//!   the same file.
 
 use std::panic::{self, AssertUnwindSafe};
 use std::path::{Path, PathBuf};
-use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender, TryRecvError};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
@@ -34,6 +38,14 @@ pub const SNAPSHOT_INTERVAL: Duration = Duration::from_millis(50);
 /// A USB receiver with all messages on sends about 20 KB/s, so one read
 /// almost never fills this.
 const READ_BUFFER_LEN: usize = 16 * 1024;
+
+/// How often to try to open a live source again after its link dropped.
+const REOPEN_INTERVAL: Duration = Duration::from_millis(500);
+
+/// How long a port must be present without a gap before the thread opens
+/// it again. A ZED-F9P on USB can be opened 2 s after a hardware reset, but
+/// an open before about 3.5 s stops all its output until the next reset.
+const SETTLE: Duration = Duration::from_secs(4);
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct ReceiverConfig {
@@ -71,6 +83,9 @@ pub enum LinkState {
     #[default]
     Connecting,
     Open,
+    /// The link of a live source dropped, for this reason. The thread
+    /// opens the source again until it opens.
+    Reconnecting(String),
     /// A file replay reached the end of the file.
     Ended,
     /// The source did not open, or a read failed. The thread has stopped.
@@ -296,6 +311,19 @@ impl Worker {
                     last_publish = None;
                     dirty = true;
                 }
+                Err(error) if self.config.source.is_live() => {
+                    self.link.state = LinkState::Reconnecting(error.to_string());
+                    self.publish(None);
+                    let Some((reopened, waiting)) = self.reopen(source) else {
+                        return;
+                    };
+                    source = reopened;
+                    self.link.state = LinkState::Open;
+                    for command in waiting {
+                        self.handle(command, source.as_mut());
+                    }
+                    dirty = true;
+                }
                 Err(error) => {
                     self.link.state = LinkState::Failed(error.to_string());
                     self.publish(source.replay().map(|replay| replay.status()));
@@ -326,6 +354,41 @@ impl Worker {
                     replay.control(command);
                 }
             }
+        }
+    }
+
+    /// Closes the dropped source and opens it again. The recording commands
+    /// act at once; the others wait for the link and are returned with the
+    /// new source. None when the handle is gone.
+    fn reopen(
+        &mut self,
+        dropped: Box<dyn ByteSource>,
+    ) -> Option<(Box<dyn ByteSource>, Vec<Command>)> {
+        // A serial port opens only once at a time on Windows.
+        drop(dropped);
+        let mut waiting = Vec::new();
+        let mut present_since = Instant::now();
+        loop {
+            match self.commands.recv_timeout(REOPEN_INTERVAL) {
+                Ok(Command::StartRecording(path)) => self.start_recording(&path),
+                Ok(Command::StopRecording) => self.recorder = None,
+                Ok(command) => waiting.push(command),
+                Err(RecvTimeoutError::Disconnected) => return None,
+                Err(RecvTimeoutError::Timeout) => {
+                    let present = match &self.config.source {
+                        SourceSpec::Serial { port, .. } => source::serial::is_present(port),
+                        _ => true,
+                    };
+                    if !present {
+                        present_since = Instant::now();
+                    } else if present_since.elapsed() >= SETTLE
+                        && let Ok(source) = source::open(&self.config.source)
+                    {
+                        return Some((source, waiting));
+                    }
+                }
+            }
+            self.publish(None);
         }
     }
 

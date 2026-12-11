@@ -340,3 +340,44 @@ fn a_source_that_does_not_open_reports_why() {
         snapshot.link.state
     );
 }
+
+#[test]
+fn a_live_link_that_drops_opens_again_and_keeps_its_commands() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = listener.local_addr().unwrap().to_string();
+    let (dropped_tx, dropped_rx) = std::sync::mpsc::channel();
+    let receiver = std::thread::spawn(move || {
+        // The first link drops at once, as when the receiver restarts and
+        // its USB port enumerates again.
+        drop(listener.accept().unwrap());
+        let dropped = Instant::now();
+        dropped_tx.send(()).unwrap();
+        let (mut stream, _) = listener.accept().unwrap();
+        // A ZED-F9P stops its output when it is opened too soon after a
+        // restart, so the thread waits before it opens the link again.
+        let waited = dropped.elapsed();
+        let mut sent = [0; 4];
+        stream.read_exact(&mut sent).unwrap();
+        stream
+            .write_all(b"$GNGLL,,,,,,V,N*7A\r\n$GNGLL,,,,,,V,N*7A\r\n")
+            .unwrap();
+        let _ = stream.read(&mut [0; 1]);
+        (sent, waited)
+    });
+
+    let handle = ReceiverHandle::spawn(ReceiverConfig::new(SourceSpec::Tcp { address }), || {});
+    dropped_rx.recv().unwrap();
+    wait_for(&handle, "the thread sees the drop", |s| {
+        matches!(s.link.state, LinkState::Reconnecting(_))
+    });
+    // Sent while there is no link: it goes out on the new link.
+    handle.send(Command::Send(b"ping".to_vec()));
+    let snapshot = wait_for(&handle, "the link is open again with data", |s| {
+        s.link.state == LinkState::Open && s.state.messages.rows().iter().any(|row| row.count > 0)
+    });
+    assert_eq!(snapshot.link.send_error, None);
+    handle.close();
+    let (sent, waited) = receiver.join().unwrap();
+    assert_eq!(&sent, b"ping");
+    assert!(waited >= Duration::from_millis(3900), "{waited:?}");
+}

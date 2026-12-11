@@ -9,6 +9,7 @@ pub mod overview;
 mod panes;
 pub mod receiver;
 pub mod recording;
+mod reset;
 mod sidebar;
 mod status_bar;
 pub mod sync;
