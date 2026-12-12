@@ -8,6 +8,7 @@ fn main() {
         let icons = "../../packaging/icons";
         println!("cargo:rerun-if-changed={rc}");
         println!("cargo:rerun-if-changed={icons}/ubloxide.ico");
+        println!("cargo:rerun-if-changed={icons}/ubloxide-light.ico");
         embed_resource::compile(rc, embed_resource::ParamsIncludeDirs([icons]))
             .manifest_optional()
             .expect("The resource compiler could not embed the app icon");

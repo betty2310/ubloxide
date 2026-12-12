@@ -4,10 +4,13 @@
 # icon from docs/design/app-icon-windows*.png.
 # Run it on macOS (for iconutil) with ImageMagick installed, after a change
 # to the app icon, and commit the results:
-#   ubloxide.icns     macOS app bundle
-#   ubloxide.ico      Windows exe (crates/ubloxide/build.rs embeds it)
-#   ubloxide-512.png  Linux desktop entry
-#   title-icon.png    the title bar (crates/ubloxide/assets)
+#   ubloxide.icns        macOS app bundle
+#   ubloxide.ico         Windows exe (crates/ubloxide/build.rs embeds it)
+#   ubloxide-light.ico   Windows exe, the light icon of Settings
+#   ubloxide-512.png     Linux desktop entry
+#   title-icon.png       the title bar (crates/ubloxide/assets)
+#   dock-icon-light.png  the light icon in the macOS Dock (crates/ubloxide/assets)
+#   app-icon-*.png       both icons in Settings (crates/ubloxide/assets)
 set -euo pipefail
 
 here="$(cd "$(dirname "$0")" && pwd)"
@@ -73,4 +76,38 @@ magick "$grid" -filter Box -resize 512x512 -strip "PNG32:$iconset/icon_512x512.p
 magick "$grid" -strip "PNG32:$iconset/icon_512x512@2x.png"
 
 iconutil --convert icns --output "$here/ubloxide.icns" "$iconset"
+
+# The light icon, from docs/design/app-icon*-light.png. The user picks it in
+# Settings, and the app shows it while it runs (crates/ubloxide/src/app/
+# app_icon.rs), so the bundle and the Linux package keep the dark one.
+light="$design/app-icon-light.png"
+light_32="$design/app-icon-small-light.png"
+light_16="$design/app-icon-16-light.png"
+assets="$here/../../crates/ubloxide/assets"
+
+# Windows: the mascot on the light tile, at the sizes of the .ico above. It
+# is icon resource 2 of the exe (packaging/windows/ubloxide.rc).
+frames=(
+  "(" "$light" -filter point -resize 256x256 ")"
+  "(" "$light" -filter point -resize 64x64 ")"
+  "(" "$light_32" -filter point -resize 48x48 ")"
+  "(" "$light_32" -filter point -resize 40x40 ")"
+  "(" "$light_32" ")"
+  "(" "$light_16" -filter point -resize 24x24 ")"
+  "(" "$light_16" -filter point -resize 20x20 ")"
+  "(" "$light_16" ")"
+)
+magick "${frames[@]}" "$here/ubloxide-light.ico"
+
+# macOS: the Dock icon, on Apple's grid as the .icns. The Dock draws at
+# most 256 pt at 2x, and a smaller file decodes faster at startup.
+magick "$light" -sample 64x64 -filter point -resize 832x832 \
+  -background none -gravity center -extent 1024x1024 \
+  -filter Box -resize 512x512 -strip "PNG32:$assets/dock-icon-light.png"
+
+# Both tiles at 4x for the Settings dialog. Linux window lists get the light
+# one on X11.
+magick "$source" -sample 64x64 -filter point -resize 256x256 -strip "PNG8:$assets/app-icon-dark.png"
+magick "$light" -sample 64x64 -filter point -resize 256x256 -strip "PNG8:$assets/app-icon-light.png"
+
 rm -rf "$tmpdir"

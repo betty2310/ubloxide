@@ -1,6 +1,8 @@
 //! Settings take effect as soon as the user picks them. Closing the dialog
 //! just returns focus to the workspace.
 
+use std::sync::Arc;
+
 use gpui_kit::component::button::{Button, ButtonGroup, ButtonVariants as _};
 use gpui_kit::component::dialog::DialogEntrance;
 use gpui_kit::component::select::{SearchableVec, Select, SelectEvent, SelectItem, SelectState};
@@ -11,7 +13,8 @@ use gpui_kit::component::{
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
-use crate::settings::{FontChoice, Settings, ThemeChoice};
+use super::app_icon;
+use crate::settings::{AppIcon, FontChoice, Settings, ThemeChoice};
 use crate::theme;
 use crate::widgets::layout::heading;
 
@@ -34,6 +37,8 @@ struct SettingsView {
     light: Entity<SelectState<ThemeNames>>,
     dark: Entity<SelectState<ThemeNames>>,
     family: Entity<SelectState<Families>>,
+    /// The tile of each icon of `AppIcon::ALL`.
+    icons: [Arc<Image>; 2],
     _selections: [Subscription; 3],
 }
 
@@ -118,6 +123,12 @@ pub fn open(window: &mut Window, cx: &mut App) {
             light,
             dark,
             family,
+            icons: AppIcon::ALL.map(|icon| {
+                Arc::new(Image::from_bytes(
+                    ImageFormat::Png,
+                    app_icon::tile(icon).to_vec(),
+                ))
+            }),
             _selections: [light_selection, dark_selection, selection],
         }
     });
@@ -155,8 +166,50 @@ fn change(edit: impl FnOnce(&mut Settings), window: &mut Window, cx: &mut App) {
     let mut settings = cx.global::<Settings>().clone();
     edit(&mut settings);
     let _ = settings.save();
+    let new_icon = settings.app_icon != cx.global::<Settings>().app_icon;
     cx.set_global(settings);
     theme::apply(Some(window), cx);
+    if new_icon {
+        app_icon::show(window, cx);
+    }
+}
+
+/// What the system does with the icon, which differs on each one.
+const ICON_NOTE: &str = if cfg!(target_os = "macos") {
+    "The Dock shows it while the app runs."
+} else if cfg!(windows) {
+    "The taskbar shows it while the app runs, unless the app is pinned."
+} else {
+    "Window lists show it on X11. Docks that use the desktop file do not."
+};
+
+fn icon_choices(icons: &[Arc<Image>; 2], current: AppIcon, cx: &App) -> Div {
+    let buttons = AppIcon::ALL.into_iter().zip(icons).map(|(icon, tile)| {
+        let chosen = icon == current;
+        Button::new(("app-icon", icon as usize))
+            .flex_1()
+            .h(px(44.))
+            .selected(chosen)
+            .when(chosen, |button| button.primary())
+            .accessibility_label(format!("{} app icon", icon.label()))
+            .child(
+                h_flex()
+                    .gap_2()
+                    .child(img(tile.clone()).size(px(32.)))
+                    .child(icon.label()),
+            )
+            .on_click(move |_, window, cx| change(|s| s.app_icon = icon, window, cx))
+    });
+    v_flex()
+        .gap_1()
+        .child(row("Icon", h_flex().gap_2().children(buttons)))
+        .child(
+            div()
+                .pl(px(92.))
+                .text_xs()
+                .text_color(cx.theme().muted_foreground)
+                .child(ICON_NOTE),
+        )
 }
 
 fn row(label: &'static str, control: impl IntoElement) -> Div {
@@ -294,5 +347,6 @@ impl Render for SettingsView {
                     }))
                     .child(preview(cx)),
             )
+            .child(section("App icon").child(icon_choices(&self.icons, current.app_icon, cx)))
     }
 }

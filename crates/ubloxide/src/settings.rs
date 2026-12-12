@@ -1,6 +1,6 @@
 //! The choices of the user that last from one run to the next: the theme,
-//! the font, the layout of the panes, the sidebar choices, and the update
-//! choices. They are in `settings.json` in the config folder of the system,
+//! the font, the app icon, the layout of the panes, the sidebar choices, and
+//! the update choices. They are in `settings.json` in the config folder of the system,
 //! such as `~/Library/Application Support/ubloxide` on macOS.
 
 use std::path::PathBuf;
@@ -15,6 +15,16 @@ pub enum ThemeChoice {
     System,
     Light,
     Dark,
+}
+
+/// The icon in the Dock or the taskbar. `app/app_icon.rs` shows it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum AppIcon {
+    /// The icon of the app package: the mascot in deep space.
+    #[default]
+    Dark,
+    /// The mascot on a light sky.
+    Light,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -40,6 +50,7 @@ pub struct Settings {
     /// None keeps the platform default, which can differ for text and data.
     pub font_weight: Option<FontWeight>,
     pub font_style: FontStyle,
+    pub app_icon: AppIcon,
 }
 
 impl Default for Settings {
@@ -51,6 +62,7 @@ impl Default for Settings {
             font: FontChoice::default(),
             font_weight: None,
             font_style: FontStyle::default(),
+            app_icon: AppIcon::default(),
         }
     }
 }
@@ -76,6 +88,24 @@ impl ThemeChoice {
             Self::System => "system",
             Self::Light => "light",
             Self::Dark => "dark",
+        }
+    }
+}
+
+impl AppIcon {
+    pub const ALL: [Self; 2] = [Self::Dark, Self::Light];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Dark => "Dark",
+            Self::Light => "Light",
+        }
+    }
+
+    fn key(self) -> &'static str {
+        match self {
+            Self::Dark => "dark",
+            Self::Light => "light",
         }
     }
 }
@@ -160,6 +190,10 @@ impl Settings {
                 "italic" => FontStyle::Italic,
                 _ => FontStyle::Normal,
             },
+            app_icon: AppIcon::ALL
+                .into_iter()
+                .find(|icon| icon.key() == text_of("app_icon"))
+                .unwrap_or_default(),
         }
     }
 
@@ -171,6 +205,7 @@ impl Settings {
             "font": self.font.key(),
             "font_weight": self.font_weight.map(|w| w.0 as u64),
             "font_style": if self.font_style == FontStyle::Italic { "italic" } else { "normal" },
+            "app_icon": self.app_icon.key(),
         })
     }
 }
@@ -249,7 +284,7 @@ fn path() -> Option<PathBuf> {
 mod tests {
     use gpui_kit::{FontStyle, FontWeight};
 
-    use super::{FontChoice, Settings, ThemeChoice};
+    use super::{AppIcon, FontChoice, Settings, ThemeChoice};
 
     #[test]
     fn reads_what_it_wrote_and_keeps_defaults_for_unknown_values() {
@@ -267,11 +302,15 @@ mod tests {
             font: FontChoice::Family("Comic Sans MS".into()),
             font_weight: Some(FontWeight::LIGHT),
             font_style: FontStyle::Italic,
+            app_icon: AppIcon::Light,
         };
         assert_eq!(Settings::from_json(&family.to_value().to_string()), family);
 
-        let partly = Settings::from_json(r#"{ "theme": "sepia", "font": 12, "dark_theme": 3 }"#);
+        let partly = Settings::from_json(
+            r#"{ "theme": "sepia", "font": 12, "dark_theme": 3, "app_icon": "blue" }"#,
+        );
         assert_eq!(partly.theme, ThemeChoice::System);
+        assert_eq!(partly.app_icon, AppIcon::Dark);
         assert_eq!(partly.dark_theme, Settings::default().dark_theme);
         assert_eq!(partly.font, FontChoice::JetBrainsMono);
         assert_eq!(Settings::from_json("not json"), Settings::default());

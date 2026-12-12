@@ -86,7 +86,9 @@ put the tile on Apple's icon grid, with a margin, so the icon has the size of
 the other icons in the Dock. The Windows icon comes from
 `docs/design/app-icon-windows.png`, `docs/design/app-icon-windows-small.png`,
 and `docs/design/app-icon-windows-16.png`: the mascot with no tile, because
-Windows shows app icons with no background. After a change to the app icon,
+Windows shows app icons with no background. The light icon of Settings,
+`docs/design/app-icon*-light.png`, has the same mascot on a light sky, so
+change it together with the dark one. After a change to the app icon,
 run `packaging/icons/make-icons.sh` on a Mac with ImageMagick and commit the
 results.
 
