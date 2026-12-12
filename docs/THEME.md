@@ -1,7 +1,23 @@
 # How a panel uses the theme
 
 Settings > Theme and font… (Cmd-,) opens Settings. Choose System, Light or
-Dark for the theme. The app uses Zed's One Light and One Dark colors.
+Dark for the mode, and the theme that each mode shows. The light themes are
+One Light, GitHub Light, Tokyo Night Day, Catppuccin Latte, Gruvbox Light and
+Solarized Light. The dark themes are One Dark, GitHub Dark, Tokyo Night,
+Tokyo Night Storm, Catppuccin Mocha, Dracula, Nord, Gruvbox Dark and
+Solarized Dark. One Light and One Dark, Zed's colors, are the defaults. When
+you pick a theme of the mode that the window does not show, the mode changes
+to it.
+
+Each theme is one entry in `theme/themes.json`: gpui-component's colors under
+`colors` and the app colors under `ubloxide`. The colors come from the
+palette that each theme publishes. A test keeps each theme readable: text
+needs a contrast of 4.5:1 on the panel background and 4:1 on the sidebar,
+the title bar, and raised surfaces. The states, the constellations, the chart
+lines, and the receiver orbs need 3:1. Where a published color is below that,
+only its lightness changes until it passes. To add a theme, add an entry with
+all the keys of One Dark and run `cargo test`.
+
 Version > Check for updates… shows the version, checks for a newer one, and
 turns automatic checks on or off.
 
@@ -133,7 +149,8 @@ Rules:
 - Use a state color (`success`, `warning`, `danger`) only for a state, and
   always next to a word or a number. Color alone does not say enough.
 - Do not write a color value such as `rgb(0x74ade8)` in a panel. Add a field
-  to `Palette` in `theme/mod.rs` when the theme has no color for it.
+  to `Palette` in `theme/mod.rs` and a color for it to each theme in
+  `theme/themes.json` when the theme has no color for it.
 - Orange is the brand, not a warning. Warnings are `theme.warning`.
 - Copy colors out of `cx.theme()` before you move them into a `canvas`
   closure, as `widgets/sky_plot.rs` does.

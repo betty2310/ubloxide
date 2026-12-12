@@ -29,14 +29,34 @@ pub enum FontChoice {
     Family(SharedString),
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Settings {
     pub theme: ThemeChoice,
+    /// The names in `theme/themes.json` of the themes that the light and the
+    /// dark mode show.
+    pub light_theme: SharedString,
+    pub dark_theme: SharedString,
     pub font: FontChoice,
     /// None keeps the platform default, which can differ for text and data.
     pub font_weight: Option<FontWeight>,
     pub font_style: FontStyle,
 }
+
+impl Default for Settings {
+    fn default() -> Self {
+        Self {
+            theme: ThemeChoice::default(),
+            light_theme: SharedString::new_static(DEFAULT_LIGHT_THEME),
+            dark_theme: SharedString::new_static(DEFAULT_DARK_THEME),
+            font: FontChoice::default(),
+            font_weight: None,
+            font_style: FontStyle::default(),
+        }
+    }
+}
+
+pub const DEFAULT_LIGHT_THEME: &str = "One Light";
+pub const DEFAULT_DARK_THEME: &str = "One Dark";
 
 impl Global for Settings {}
 
@@ -119,11 +139,19 @@ impl Settings {
     fn from_json(text: &str) -> Self {
         let value: Value = serde_json::from_str(text).unwrap_or_default();
         let text_of = |key: &str| value.get(key).and_then(Value::as_str).unwrap_or_default();
+        // The app checks the name when it shows the theme, so a theme that a
+        // later version removes stays chosen in the file.
+        let theme_name = |key: &str, default: &'static str| match text_of(key) {
+            "" => SharedString::new_static(default),
+            name => SharedString::new(name),
+        };
         Self {
             theme: ThemeChoice::ALL
                 .into_iter()
                 .find(|choice| choice.key() == text_of("theme"))
                 .unwrap_or_default(),
+            light_theme: theme_name("light_theme", DEFAULT_LIGHT_THEME),
+            dark_theme: theme_name("dark_theme", DEFAULT_DARK_THEME),
             font: FontChoice::from_key(text_of("font")),
             font_weight: Self::WEIGHTS.into_iter().find_map(|(_, weight)| {
                 weight.filter(|w| Some(w.0 as u64) == value["font_weight"].as_u64())
@@ -138,6 +166,8 @@ impl Settings {
     fn to_value(&self) -> Value {
         json!({
             "theme": self.theme.key(),
+            "light_theme": self.light_theme.as_ref(),
+            "dark_theme": self.dark_theme.as_ref(),
             "font": self.font.key(),
             "font_weight": self.font_weight.map(|w| w.0 as u64),
             "font_style": if self.font_style == FontStyle::Italic { "italic" } else { "normal" },
@@ -220,14 +250,17 @@ mod tests {
 
         let family = Settings {
             theme: ThemeChoice::Dark,
+            light_theme: "GitHub Light".into(),
+            dark_theme: "Tokyo Night".into(),
             font: FontChoice::Family("Comic Sans MS".into()),
             font_weight: Some(FontWeight::LIGHT),
             font_style: FontStyle::Italic,
         };
         assert_eq!(Settings::from_json(&family.to_value().to_string()), family);
 
-        let partly = Settings::from_json(r#"{ "theme": "sepia", "font": 12 }"#);
+        let partly = Settings::from_json(r#"{ "theme": "sepia", "font": 12, "dark_theme": 3 }"#);
         assert_eq!(partly.theme, ThemeChoice::System);
+        assert_eq!(partly.dark_theme, Settings::default().dark_theme);
         assert_eq!(partly.font, FontChoice::JetBrainsMono);
         assert_eq!(Settings::from_json("not json"), Settings::default());
     }
