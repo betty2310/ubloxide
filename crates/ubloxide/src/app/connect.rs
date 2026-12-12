@@ -16,6 +16,7 @@ use gnss_link::source::serial::{self, BAUD_RATES, PortInfo, Probe};
 use gnss_link::tasks::identify::Identify;
 use gnss_link::{Command, SourceSpec};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::dialog::DialogEntrance;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenu, PopupMenuItem};
 use gpui_kit::component::{
@@ -44,6 +45,7 @@ pub fn open(
         dialog
             .title("Connect receiver")
             .w(px(600.))
+            .entrance(DialogEntrance::None)
             // Enter in the address field connects; it must not close the
             // dialog.
             .on_ok(|_, _, _| false)
