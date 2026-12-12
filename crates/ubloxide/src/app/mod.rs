@@ -19,4 +19,4 @@ mod update;
 mod workspace;
 
 pub use tab::bind_keys;
-pub use workspace::Workspace;
+pub use workspace::{CheckForUpdates, OpenRecording, OpenSettings, Workspace};

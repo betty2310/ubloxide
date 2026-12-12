@@ -9,7 +9,6 @@ use gpui_kit::component::{
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
-use super::update::{self, Updater};
 use crate::settings::{FontChoice, Settings, ThemeChoice};
 use crate::theme;
 use crate::widgets::layout::heading;
@@ -30,12 +29,10 @@ type Families = SearchableVec<FontChoice>;
 
 struct SettingsView {
     family: Entity<SelectState<Families>>,
-    updater: Entity<Updater>,
     _selection: Subscription,
-    _updates: Subscription,
 }
 
-pub fn open(updater: Entity<Updater>, window: &mut Window, cx: &mut App) {
+pub fn open(window: &mut Window, cx: &mut App) {
     let view = cx.new(|cx| {
         let mut fonts = FontChoice::NAMED.to_vec();
         fonts.extend(
@@ -62,8 +59,6 @@ pub fn open(updater: Entity<Updater>, window: &mut Window, cx: &mut App) {
         SettingsView {
             family,
             _selection: selection,
-            _updates: cx.observe(&updater, |_, _, cx| cx.notify()),
-            updater,
         }
     });
     window.open_dialog(cx, move |dialog, _, cx| {
@@ -224,6 +219,5 @@ impl Render for SettingsView {
                     }))
                     .child(preview(cx)),
             )
-            .child(section("Updates").child(update::settings_controls(&self.updater, cx)))
     }
 }

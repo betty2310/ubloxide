@@ -45,6 +45,7 @@ pub mod icons {
     pub const SPOOFING: &[u8] = include_bytes!("../../assets/icons/shield-alert.svg");
     pub const PROBLEM: &[u8] = include_bytes!("../../assets/icons/triangle-alert.svg");
     pub const RESET: &[u8] = include_bytes!("../../assets/icons/rotate-ccw.svg");
+    pub const GRIP: &[u8] = include_bytes!("../../assets/icons/grip-vertical.svg");
 }
 
 pub fn icon(svg: &[u8]) -> Icon {

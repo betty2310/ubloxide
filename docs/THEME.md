@@ -1,8 +1,9 @@
 # How a panel uses the theme
 
-The gear in the title bar opens Settings. Choose System, Light or Dark for
-the theme. The app uses Zed's One Light and One Dark colors. You can also
-check for updates and turn automatic checks on or off.
+Settings > Theme and font… (Cmd-,) opens Settings. Choose System, Light or
+Dark for the theme. The app uses Zed's One Light and One Dark colors.
+Version > Check for updates… shows the version, checks for a newer one, and
+turns automatic checks on or off.
 
 Choose JetBrains Mono, the system font or an installed family. The preview
 and the workspace change together. The default weight for JetBrains Mono is
@@ -23,12 +24,21 @@ changes at once when the user changes the theme.
 
 The window is laid out as in Zed:
 
-- **Title bar** (`app/workspace.rs`): the app icon and name, the receiver
-  picker, Open file, Record, and Settings. The receiver on screen is the
+- **Menus** (`main.rs`): File (Open recording…, Cmd-O), Settings, and
+  Version. macOS shows them in its menu bar. On Windows and Linux the title
+  bar draws them after the app name (gpui-component's `AppMenuBar`).
+- **Title bar** (`app/workspace.rs`): the app icon and name, the menus on
+  Windows and Linux, and the receiver picker. The receiver on screen is the
   one of the selected tab of the focused pane. The picker names it with its
   orb and `overview::badges`, lists the receivers the same way, and has the
-  ways to add one. While a receiver records, a red strip shows its file, the time,
-  and the size. Record is off when no receiver is live.
+  ways to add one. While a receiver records, a red strip shows its file, the
+  time, and the size. At the right, the title bar shows an update only when
+  there is one.
+- **Live toolbar** (`app/workspace.rs`): while a live receiver is open, a
+  toolbar floats over the panes, as the debug bar of VS Code or Zed does. It
+  has Cold start, Warm start, Hot start, and Record or Stop recording, and
+  each goes to all live receivers. Drag it by its grip; it stays in the
+  main area. A replay alone has no toolbar.
 - **Sidebar** (`app/sidebar.rs`): one section for each open receiver, as a
   project in a multi-root workspace. The header has the receiver's orb, its
   name, `overview::badges`, and a menu with

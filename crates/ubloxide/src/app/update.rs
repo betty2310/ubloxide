@@ -3,7 +3,8 @@
 //! packages, and a button in the title bar names the new version. Install
 //! update downloads the package of this system, checks its SHA-256, and puts
 //! it in place of the running app (`install.rs`). The title bar then offers
-//! Restart to update.
+//! Restart to update. Version > Check for updates… in the menu bar opens a
+//! dialog with the version, a check by hand, and the automatic checks.
 
 mod install;
 
@@ -14,7 +15,7 @@ use gpui_kit::component::menu::{DropdownMenu as _, PopupMenu, PopupMenuItem};
 use gpui_kit::component::progress::ProgressCircle;
 use gpui_kit::component::switch::Switch;
 use gpui_kit::component::{
-    ActiveTheme as _, Disableable as _, IconName, Sizable as _, h_flex, v_flex,
+    ActiveTheme as _, Disableable as _, IconName, Sizable as _, WindowExt as _, h_flex, v_flex,
 };
 use gpui_kit::*;
 use semver::Version;
@@ -22,6 +23,7 @@ use serde_json::{Value, json};
 
 use self::install::{Installed, Step};
 use crate::settings;
+use crate::theme;
 
 /// GitHub sends this link to the newest release that is not a pre-release.
 /// It is not the GitHub API, so the API limit of 60 requests an hour for
@@ -490,7 +492,56 @@ fn failed_button(
         })
 }
 
-pub fn settings_controls(updater: &Entity<Updater>, cx: &App) -> Div {
+/// Opens the dialog of the version and the updates, and checks for a newer
+/// version.
+pub fn open(updater: Entity<Updater>, window: &mut Window, cx: &mut App) {
+    updater.update(cx, |updater, cx| {
+        if !matches!(updater.status, Status::Checking | Status::Available(_)) {
+            updater.start_check(true, cx);
+        }
+    });
+    let view = cx.new(|cx| VersionView {
+        _updates: cx.observe(&updater, |_, _, cx| cx.notify()),
+        updater,
+    });
+    window.open_dialog(cx, move |dialog, _, _| {
+        dialog
+            .title(
+                div()
+                    .font_family(theme::JETBRAINS_MONO)
+                    .child("Version and updates"),
+            )
+            .centered()
+            .w(px(460.))
+            .child(view.clone())
+            .footer(
+                h_flex().justify_end().child(
+                    Button::new("version-done")
+                        .primary()
+                        .small()
+                        .w(px(80.))
+                        .label("Done")
+                        .on_click(|_, window, cx| window.close_dialog(cx)),
+                ),
+            )
+    });
+}
+
+struct VersionView {
+    updater: Entity<Updater>,
+    _updates: Subscription,
+}
+
+impl Render for VersionView {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .font_family(theme::JETBRAINS_MONO)
+            .text_sm()
+            .child(controls(&self.updater, cx))
+    }
+}
+
+fn controls(updater: &Entity<Updater>, cx: &App) -> Div {
     let state = updater.read(cx);
     let (check, toggle) = (updater.clone(), updater.clone());
     let result = match &state.status {
