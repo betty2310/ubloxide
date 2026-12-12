@@ -1,6 +1,6 @@
 # ubloxide
 
-![ubloxide: a cat with Ferris the Rust crab on its head, who holds a GNSS antenna up to three satellites](docs/design/banner.png)
+![ubloxide: a pixel-art astronaut-satellite cat floating in space beside the ubloxide wordmark](docs/design/banner.png)
 
 A GNSS viewer and UBX recorder for u-blox ZED-F9P and ZED-F9K receivers. It
 shows live signal, PVT, and jamming and spoofing state, with one tab per
@@ -21,11 +21,12 @@ One word, two jokes:
 Say it */juːˈblɒksaɪd/*, *you-BLOCK-side*. And yes, blocking things is on topic.
 The app is here to see who tries to block (jam) or fake (spoof) your signal.
 
-The mascot is our cat. Ferris, the Rust crab, sits on its head and holds a
-GNSS antenna up to the satellites. The cat does the sitting, the crab does
-the Rust, and the antenna does the listening. The artwork is in
-[`docs/design`](docs/design): the README banner, the 1024 px app icon, and
-the mascot on a transparent background.
+The mascot is our cat as a tiny GNSS satellite floating in space, wearing a
+glass astronaut helmet, rust-orange collar, antenna, and twin solar-panel
+wings. All brand artwork is pixel art on a strict grid (`64×64` icon/mascot,
+`32×32` small/title-bar icon, `256×80` banner) using a single 28-color palette
+and lives in [`docs/design`](docs/design): the README banner, the 1024 px app
+icon, and the mascot on a transparent background.
 
 ## Why we build it
 

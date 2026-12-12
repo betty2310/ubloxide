@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# Makes the platform icons from docs/design/app-icon.png (1024 px), and the
-# Windows icon from docs/design/app-icon-windows*.png.
+# Makes the platform icons from docs/design/app-icon*.png (pixel art on a
+# 64x64 grid, with dedicated 32x32 and 16x16 small sprites) and the Windows
+# icon from docs/design/app-icon-windows*.png.
 # Run it on macOS (for iconutil) with ImageMagick installed, after a change
 # to the app icon, and commit the results:
 #   ubloxide.icns     macOS app bundle
@@ -10,35 +11,66 @@
 set -euo pipefail
 
 here="$(cd "$(dirname "$0")" && pwd)"
-source="$here/../../docs/design/app-icon.png"
+tmpdir="$(mktemp -d /tmp/ubloxide-icons.XXXXXX)"
+design="$here/../../docs/design"
+source="$design/app-icon.png"
+source_32="$design/app-icon-small.png"
+source_16="$design/app-icon-16.png"
 
 # Windows shows app icons with no tile behind them, so the .ico has the
-# mascot alone, as large as the icon. Up to 48 px, which the taskbar uses,
-# it is a simpler drawing with thicker lines and no satellites.
-windows="$here/../../docs/design/app-icon-windows.png"
-windows_small="$here/../../docs/design/app-icon-windows-small.png"
-frames=()
-for size in 256 64; do
-  frames+=("(" "$windows" -resize "${size}x${size}" ")")
-done
-for size in 48 40 32 24 20 16; do
-  frames+=("(" "$windows_small" -resize "${size}x${size}" ")")
-done
+# mascot alone. All sizes use nearest-neighbor (-filter point) from the
+# nearest smaller sprite: at 48, 40, 24, and 20 px some art pixels are one
+# screen pixel wider than others, but a smooth filter blurs the face.
+windows="$design/app-icon-windows.png"
+windows_small="$design/app-icon-windows-small.png"
+windows_16="$design/app-icon-windows-16.png"
+
+frames=(
+  "(" "$windows" -filter point -resize 256x256 ")"
+  "(" "$windows" -filter point -resize 64x64 ")"
+  "(" "$windows_small" -sample 32x32 -filter point -resize 48x48 ")"
+  "(" "$windows_small" -sample 32x32 -filter point -resize 40x40 ")"
+  "(" "$windows_small" -sample 32x32 ")"
+  "(" "$windows_16" -filter point -resize 24x24 ")"
+  "(" "$windows_16" -filter point -resize 20x20 ")"
+  "(" "$windows_16" ")"
+)
 magick "${frames[@]}" "$here/ubloxide.ico"
 
-# The title bar shows the small mascot 20 pt high, so make it 60 px high
-# for screens up to 3x.
-magick "$windows_small" -trim +repage -resize x60 -strip \
-  "$here/../../crates/ubloxide/assets/title-icon.png"
+# The title bar shows the small mascot 20 pt high (26x20 pt box), so trim
+# the 32x32 sprite (26x20 art pixels) and scale nearest-neighbor to 78x60
+# for crisp 1x/2x/3x rendering.
+magick "$windows_small" -trim +repage -filter point -resize x60 -strip \
+  "PNG32:$here/../../crates/ubloxide/assets/title-icon.png"
 
-magick "$source" -resize 512x512 "$here/ubloxide-512.png"
+# The tile of the macOS and Linux icon is 62 of the 64 art pixels. At 13x it
+# is 806 px of a 1024 px canvas, near Apple's icon grid (824 px), so the
+# icon has the size of the other icons in the Dock. macOS 26 and later
+# shrink a full-size tile into their own mask, but macOS 11 to 15 show it
+# 20% larger than the other icons.
+grid="$tmpdir/grid.png"
+magick "$source" -sample 64x64 -filter point -resize 832x832 \
+  -background none -gravity center -extent 1024x1024 "PNG32:$grid"
 
-iconset="$(mktemp -d)/ubloxide.iconset"
+# Linux desktop entry.
+magick "$grid" -filter Box -resize 512x512 -strip "PNG32:$here/ubloxide-512.png"
+
+# macOS .icns: the grid icon from 64 px up. At 16 and 32 px the downscaled
+# drawing is a blur, so those sizes use the small sprites, a little larger
+# than the grid. Use PNG32: so iconutil always gets 8-bit RGBA (it rejects
+# indexed-palette PNGs).
+iconset="$tmpdir/ubloxide.iconset"
 mkdir -p "$iconset"
-for size in 16 32 128 256 512; do
-  sips -z "$size" "$size" "$source" --out "$iconset/icon_${size}x${size}.png" >/dev/null
-  double=$((size * 2))
-  sips -z "$double" "$double" "$source" --out "$iconset/icon_${size}x${size}@2x.png" >/dev/null
-done
+magick "$source_16" -strip "PNG32:$iconset/icon_16x16.png"
+magick "$source_32" -strip "PNG32:$iconset/icon_16x16@2x.png"
+magick "$source_32" -strip "PNG32:$iconset/icon_32x32.png"
+magick "$grid" -filter Box -resize 64x64 -strip "PNG32:$iconset/icon_32x32@2x.png"
+magick "$grid" -filter Box -resize 128x128 -strip "PNG32:$iconset/icon_128x128.png"
+magick "$grid" -filter Box -resize 256x256 -strip "PNG32:$iconset/icon_128x128@2x.png"
+magick "$grid" -filter Box -resize 256x256 -strip "PNG32:$iconset/icon_256x256.png"
+magick "$grid" -filter Box -resize 512x512 -strip "PNG32:$iconset/icon_256x256@2x.png"
+magick "$grid" -filter Box -resize 512x512 -strip "PNG32:$iconset/icon_512x512.png"
+magick "$grid" -strip "PNG32:$iconset/icon_512x512@2x.png"
+
 iconutil --convert icns --output "$here/ubloxide.icns" "$iconset"
-rm -rf "$(dirname "$iconset")"
+rm -rf "$tmpdir"
