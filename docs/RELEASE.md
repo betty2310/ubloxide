@@ -9,8 +9,9 @@ requests below them.
 `latest.json` holds the version, the link to the release page, and the link
 and SHA-256 of each package. Once a day the app reads it from the newest
 release that is not a pre-release, and the title bar shows a button when the
-version is newer (`crates/ubloxide/src/app/update.rs`). The repository must
-stay public, or the app cannot read the file. A change to the package names
+version is newer (`crates/ubloxide/src/app/update.rs`). Version > Check for
+updates… checks at once. The repository must stay public, or the app cannot
+read the file. A change to the package names
 must also change the names in the "Write latest.json" step. Apps from 0.1.5
 on read the file, so keep its keys.
 

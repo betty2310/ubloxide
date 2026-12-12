@@ -1,10 +1,13 @@
 //! The root view, laid out as in Zed: the title bar with the receiver
-//! picker and the actions for all receivers, the sidebar with a section for
-//! each receiver, the panes of the main area with their tabs, and the status
-//! bar.
+//! picker, the sidebar with a section for each receiver, the panes of the
+//! main area with their tabs, and the status bar. While a live receiver is
+//! open, a toolbar floats over the panes with the actions for all live
+//! receivers, as the debug bar of VS Code does.
 
+use std::cell::Cell;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -13,11 +16,9 @@ use gnss_link::source;
 use gnss_link::tasks::reset::ResetKind;
 use gnss_link::{ReceiverConfig, RecordingStatus, SourceSpec};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::component::menu::{DropdownMenu as _, PopupMenu, PopupMenuItem};
+use gpui_kit::component::menu::{AppMenuBar, DropdownMenu as _, PopupMenu, PopupMenuItem};
 use gpui_kit::component::tooltip::Tooltip;
-use gpui_kit::component::{
-    ActiveTheme as _, Disableable as _, IconName, Sizable as _, TitleBar, h_flex, v_flex,
-};
+use gpui_kit::component::{ActiveTheme as _, IconName, Sizable as _, TitleBar, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
@@ -41,6 +42,15 @@ use crate::widgets::format::byte_count;
 
 // The mascot alone, with no tile, at three times its size in the title bar.
 const APP_ICON: &[u8] = include_bytes!("../../assets/title-icon.png");
+
+// The items of the File, Settings, and Version menus (`main.rs`).
+actions!(ubloxide, [OpenRecording, OpenSettings, CheckForUpdates]);
+
+/// Where the floating toolbar starts: centered, below the tab bars.
+const TOOLBAR_TOP: Pixels = px(40.);
+
+/// The drag of the floating toolbar by its grip.
+struct ToolbarDrag;
 
 pub struct Workspace {
     open: Vec<OpenReceiver>,
@@ -77,6 +87,17 @@ pub struct Workspace {
     bench: Option<Bench>,
     /// Checks for a newer release and shows it in the title bar.
     updater: Entity<Updater>,
+    /// The File, Settings, and Version menus in the title bar. None on
+    /// macOS, where they are in the menu bar of the system.
+    menu_bar: Option<Entity<AppMenuBar>>,
+    /// Where the user put the floating toolbar, as a share of the free
+    /// space on each axis, so that it stays in the main area when the
+    /// window gets smaller. None until the first drag.
+    toolbar_at: Option<Point<f32>>,
+    /// The toolbar on screen in the last frame.
+    toolbar_bounds: Rc<Cell<Bounds<Pixels>>>,
+    /// Where the pointer took the toolbar, from its top left corner.
+    toolbar_grab: Point<Pixels>,
     icon: Arc<Image>,
     _appearance: Subscription,
     _updater: Subscription,
@@ -119,6 +140,10 @@ impl Workspace {
             bench: None,
             _updater: cx.observe(&updater, |_, _, cx| cx.notify()),
             updater,
+            menu_bar: (!cfg!(target_os = "macos")).then(|| AppMenuBar::new(cx)),
+            toolbar_at: None,
+            toolbar_bounds: Rc::default(),
+            toolbar_grab: Point::default(),
             icon: Arc::new(Image::from_bytes(ImageFormat::Png, APP_ICON.to_vec())),
             // Follow the light or dark mode of the system when the settings
             // say so.
@@ -608,6 +633,147 @@ impl Workspace {
         cx.notify();
     }
 
+    /// The toolbar for all live receivers that floats over the panes: a cold,
+    /// warm, or hot start, and the recording. Its grip moves it.
+    fn live_toolbar(&self, live: usize, recording: bool, cx: &mut Context<Self>) -> AnyElement {
+        let theme = cx.theme();
+        let (warning, danger, muted) = (theme.warning, theme.danger, theme.muted_foreground);
+        let grip = div()
+            .id("toolbar-grip")
+            .flex()
+            .items_center()
+            .h(px(24.))
+            .cursor_grab()
+            .tooltip(|window, cx| Tooltip::new("Drag to move").build(window, cx))
+            .child(theme::icon(icons::GRIP).size_4().text_color(muted))
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, event: &MouseDownEvent, _, _| {
+                    this.toolbar_grab = event.position - this.toolbar_bounds.get().origin;
+                }),
+            )
+            .on_drag(ToolbarDrag, |_, _, _, cx| cx.new(|_| EmptyView));
+        let receivers = if live == 1 { "receiver" } else { "receivers" };
+        let scope = h_flex()
+            .id("toolbar-scope")
+            .gap_1p5()
+            .px_1()
+            .text_xs()
+            .text_color(muted)
+            .child(theme::icon(icons::RESET).size(px(14.)).text_color(warning))
+            .child(format!("All live ({live})"))
+            .tooltip(move |window, cx| {
+                Tooltip::new(format!("Each action goes to the {live} live {receivers}"))
+                    .build(window, cx)
+            });
+        let restarts = ResetKind::ALL.map(|kind| {
+            Button::new(kind.label())
+                .ghost()
+                .small()
+                .label(kind.label())
+                .tooltip(reset::clears(kind))
+                .on_click(cx.listener(move |this, _, _, cx| this.reset_receivers(None, kind, cx)))
+        });
+        let record = Button::new("toolbar-record")
+            .small()
+            .on_click(cx.listener(|this, _, _, cx| this.toggle_recording(cx)));
+        let record = if recording {
+            record
+                .danger()
+                .child(div().size(px(8.)).rounded(px(1.5)).bg(danger))
+                .child("Stop recording")
+        } else {
+            record
+                .ghost()
+                .tooltip("Record all live receivers")
+                .child(dot(danger))
+                .child("Record")
+        };
+        let bounds = self.toolbar_bounds.clone();
+        let bar = h_flex()
+            .id("live-toolbar")
+            .relative()
+            .occlude()
+            .flex_wrap()
+            .gap_1()
+            .px_1p5()
+            .py_1()
+            .rounded_lg()
+            .border_1()
+            .border_color(theme.border)
+            .bg(theme.popover)
+            .shadow_lg()
+            .text_color(theme.popover_foreground)
+            .child(grip)
+            .child(scope)
+            .children(restarts)
+            .child(div().w(px(1.)).h(px(18.)).bg(theme.border))
+            .child(record)
+            .child(
+                canvas(move |at, _, _| bounds.set(at), |_, _, _, _| {})
+                    .absolute()
+                    .size_full(),
+            );
+        // Two spacers on each axis share the free space, as `toolbar_at`
+        // says.
+        let spacer = |share: f32| div().flex_basis(px(0.)).flex_grow(share);
+        let placed = match self.toolbar_at {
+            None => div()
+                .absolute()
+                .top(TOOLBAR_TOP)
+                .left_0()
+                .right_0()
+                .flex()
+                .justify_center()
+                .child(bar),
+            Some(at) => v_flex()
+                .absolute()
+                .inset_0()
+                .child(spacer(at.y))
+                .child(
+                    h_flex()
+                        .child(spacer(at.x))
+                        .child(bar)
+                        .child(spacer(1. - at.x)),
+                )
+                .child(spacer(1. - at.y)),
+        };
+        div()
+            .id("live-toolbar-area")
+            .absolute()
+            .inset_0()
+            .on_drag_move(
+                cx.listener(|this, event: &DragMoveEvent<ToolbarDrag>, _, cx| {
+                    this.move_toolbar(event.event.position, event.bounds, cx)
+                }),
+            )
+            .child(placed)
+            .into_any_element()
+    }
+
+    /// Moves the toolbar with the pointer, and keeps all of it in `area`.
+    fn move_toolbar(
+        &mut self,
+        pointer: Point<Pixels>,
+        area: Bounds<Pixels>,
+        cx: &mut Context<Self>,
+    ) {
+        let size = self.toolbar_bounds.get().size;
+        let origin = pointer - self.toolbar_grab - area.origin;
+        let share = |at: Pixels, free: Pixels| {
+            if free > px(0.) {
+                (at / free).clamp(0., 1.)
+            } else {
+                0.
+            }
+        };
+        self.toolbar_at = Some(point(
+            share(origin.x, area.size.width - size.width),
+            share(origin.y, area.size.height - size.height),
+        ));
+        cx.notify();
+    }
+
     /// Closes the receiver and its tabs. Dropping the last handle of the
     /// receiver stops its thread.
     pub fn close_receiver(&mut self, ix: usize, cx: &mut Context<Self>) {
@@ -697,59 +863,12 @@ impl Workspace {
                         let _ = workspace.update(cx, |this, cx| this.open_connect(window, cx));
                     }
                 }))
-                .item(PopupMenuItem::new("Open .ubx file…").on_click(act(Self::open_files)));
+                .item(PopupMenuItem::new("Open recording…").on_click(act(Self::open_files)));
             // The actions of one receiver are in the menu of its sidebar
             // section.
             menu
         })
     }
-}
-
-/// The menu that restarts all live receivers: a cold, warm, or hot start.
-/// An amber restart icon marks it, as a red dot marks Record, because it
-/// stops the navigation of every live receiver.
-fn restart_menu(live: usize, cx: &mut Context<Workspace>) -> impl IntoElement + use<> {
-    let workspace = cx.entity().downgrade();
-    // Without a live receiver the button shows only its name, as Record does.
-    let icon = (live > 0).then(|| {
-        theme::icon(icons::RESET)
-            .size(px(14.))
-            .text_color(cx.theme().warning)
-    });
-    Button::new("restart")
-        .small()
-        .outline()
-        .children(icon)
-        .child("Restart")
-        .dropdown_caret(true)
-        .disabled(live == 0)
-        .tooltip(if live > 0 {
-            "Cold, warm, or hot start of all live receivers"
-        } else {
-            "Connect a receiver to restart it"
-        })
-        .dropdown_menu_with_anchor(Anchor::TopRight, move |menu: PopupMenu, _, _| {
-            let receivers = if live == 1 { "receiver" } else { "receivers" };
-            let mut menu = menu
-                .min_w(px(260.))
-                .label(format!("Restart {live} live {receivers}"));
-            for kind in ResetKind::ALL {
-                let workspace = workspace.clone();
-                menu = menu.item(reset::menu_item(kind, move |_, _, cx| {
-                    let _ = workspace.update(cx, |this, cx| this.reset_receivers(None, kind, cx));
-                }));
-            }
-            menu
-        })
-}
-
-fn settings_button(updater: Entity<Updater>) -> impl IntoElement {
-    Button::new("settings")
-        .ghost()
-        .small()
-        .icon(IconName::Settings)
-        .tooltip("Settings")
-        .on_click(move |_, window, cx| settings_dialog::open(updater.clone(), window, cx))
 }
 
 /// The module and firmware after the name of a receiver, such as "ZED-F9P
@@ -854,26 +973,8 @@ impl Render for Workspace {
             .iter()
             .filter(|receiver| receiver.read(cx).source().is_live())
             .count();
-        let any_live = live > 0;
-        let record = Button::new("record")
-            .small()
-            .on_click(cx.listener(|this, _, _, cx| this.toggle_recording(cx)));
-        let record = if recording {
-            record.danger().label("Stop")
-        } else if any_live {
-            record
-                .outline()
-                .tooltip("Record all live receivers")
-                .child(dot(cx.theme().danger))
-                .child("Record")
-        } else {
-            // A replay is not recorded again.
-            record
-                .outline()
-                .disabled(true)
-                .tooltip("Connect a receiver to record")
-                .label("Record")
-        };
+        // A replay is not recorded or restarted, so it gets no toolbar.
+        let toolbar = (live > 0).then(|| self.live_toolbar(live, recording, cx));
         let strip = self.recording_since.and_then(|since| {
             recording_strip(&receivers, self.active, &self.record_root, since, cx)
         });
@@ -903,6 +1004,11 @@ impl Render for Workspace {
                                 .child(div().text_color(brand).child("oxide")),
                         ),
                 )
+                .children(self.menu_bar.clone().map(|menu_bar| {
+                    // The occluding group hides the drag area of the title
+                    // bar, as below.
+                    div().occlude().h_full().flex_shrink_0().child(menu_bar)
+                }))
                 .child(picker)
                 .children(strip)
                 .children(
@@ -911,26 +1017,13 @@ impl Render for Workspace {
                         .map(|notice| div().text_xs().text_color(muted).truncate().child(notice)),
                 )
                 .child(div().flex_1())
-                .child(
-                    // The title bar is a drag area. On Windows a press there
-                    // starts the system move loop, which swallows the
-                    // release, so a button would never get its click. The
-                    // occluding group hides the drag area under the buttons.
-                    h_flex()
-                        .occlude()
-                        .gap_2()
-                        .child(
-                            Button::new("open")
-                                .small()
-                                .outline()
-                                .icon(IconName::FolderOpen)
-                                .label("Open file")
-                                .on_click(cx.listener(|this, _, _, cx| this.open_files(cx))),
-                        )
-                        .child(restart_menu(live, cx))
-                        .child(record)
-                        .children(update::title_bar_item(&self.updater, recording, cx))
-                        .child(settings_button(self.updater.clone())),
+                // The title bar is a drag area. On Windows a press there
+                // starts the system move loop, which swallows the release,
+                // so a button would never get its click. The occluding group
+                // hides the drag area under the buttons.
+                .children(
+                    update::title_bar_item(&self.updater, recording, cx)
+                        .map(|item| h_flex().occlude().child(item)),
                 ),
         );
 
@@ -957,6 +1050,7 @@ impl Render for Workspace {
                 &self.tab_scroll,
                 self.drop_hint,
                 self.focus_handle.clone(),
+                toolbar,
                 cx,
             );
             // The main area starts under the sidebar's edge, and the edge
@@ -1004,7 +1098,7 @@ impl Render for Workspace {
                     .child(
                         Button::new("open-empty")
                             .outline()
-                            .label("Open file")
+                            .label("Open recording")
                             .on_click(cx.listener(|this, _, _, cx| this.open_files(cx))),
                     );
                 div().flex_1().min_h_0().child(empty_state::render(
@@ -1030,6 +1124,13 @@ impl Render for Workspace {
             .key_context(tab::KEY_CONTEXT);
         tab::on_pane_actions(root, cx)
             .on_action(cx.listener(|this, _: &ToggleRecording, _, cx| this.toggle_recording(cx)))
+            .on_action(cx.listener(|this, _: &OpenRecording, _, cx| this.open_files(cx)))
+            .on_action(
+                cx.listener(|_, _: &OpenSettings, window, cx| settings_dialog::open(window, cx)),
+            )
+            .on_action(cx.listener(|this, _: &CheckForUpdates, window, cx| {
+                update::open(this.updater.clone(), window, cx)
+            }))
             .on_action(cx.listener(|this, _: &IdentifyReceiver, _, cx| {
                 this.with_active_setup(ReceiverSetup::identify, cx)
             }))

@@ -339,12 +339,14 @@ struct Frame {
 }
 
 /// The panes and the replay bar of the receiver of the focused pane.
+/// `overlay` lies over the panes, but not over the replay bar.
 pub fn render(
     open: &mut [OpenReceiver],
     panes: &Panes<OpenTab>,
     tab_scroll: &HashMap<PaneId, ScrollHandle>,
     hint: DropHint,
     action_context: FocusHandle,
+    overlay: Option<AnyElement>,
     cx: &mut Context<Workspace>,
 ) -> impl IntoElement + use<> {
     let frame = Frame {
@@ -368,7 +370,15 @@ pub fn render(
         .map(|owner| owner.timeline.clone());
     v_flex()
         .size_full()
-        .child(div().flex().flex_1().min_h_0().child(tree))
+        .child(
+            div()
+                .relative()
+                .flex()
+                .flex_1()
+                .min_h_0()
+                .child(tree)
+                .children(overlay),
+        )
         .children(timeline)
 }
 

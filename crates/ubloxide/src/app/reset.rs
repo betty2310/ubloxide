@@ -1,6 +1,6 @@
 //! The restarts of a live receiver: a cold, warm, or hot start of one
 //! receiver from the menu of its sidebar section, or of all live receivers
-//! from the title bar.
+//! from the floating toolbar.
 //!
 //! The receiver thread runs the reset task (`gnss_link::tasks::reset`) and
 //! reports it in the snapshot. [`status`] reads that report and the newest
@@ -55,8 +55,8 @@ impl ResetStatus {
     }
 }
 
-/// What a reset clears, in a few words for its menu item.
-fn clears(kind: ResetKind) -> &'static str {
+/// What a reset clears, in a few words for its menu item or tooltip.
+pub fn clears(kind: ResetKind) -> &'static str {
     match kind {
         ResetKind::Cold => "Clears ephemeris, almanac, position, and time",
         ResetKind::Warm => "Clears ephemeris, keeps almanac",

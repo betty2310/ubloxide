@@ -14,8 +14,11 @@ mod settings;
 mod theme;
 mod widgets;
 
+use std::rc::Rc;
 use std::time::Instant;
 
+use app::{CheckForUpdates, OpenRecording, OpenSettings};
+use gpui_kit::component::GlobalState;
 use gpui_kit::component::TitleBar;
 use gpui_kit::*;
 
@@ -38,7 +41,7 @@ fn main() {
             gpui_kit::init(cx);
             theme::init(settings::Settings::load(), cx);
             app::bind_keys(cx);
-            bind_quit(cx);
+            init_menus(cx);
             cx.on_window_closed(|cx, _| cx.quit()).detach();
             let bounds = Bounds::centered(None, size(px(1280.), px(800.)), cx);
             gpui_kit::open_window(
@@ -63,15 +66,50 @@ fn main() {
         });
 }
 
-/// Cmd-Q on macOS and Ctrl-Q on Linux quit the app. macOS also gets the
-/// app menu with Quit, as every Mac app has. Windows closes the window with
-/// Alt-F4, and closing the window quits the app.
-fn bind_quit(cx: &mut App) {
+/// The File, Settings, and Version menus. macOS shows them in its menu bar,
+/// after the app menu with Quit. Windows and Linux have no menu bar for the
+/// app, so the title bar draws them (`AppMenuBar`). Cmd-Q on macOS and
+/// Ctrl-Q on Linux quit the app; Windows closes the window with Alt-F4, and
+/// closing the window quits the app.
+fn init_menus(cx: &mut App) {
     cx.on_action(|_: &Quit, cx| cx.quit());
+    // `secondary` is Cmd on macOS and Ctrl elsewhere. Only `load` reads it.
+    let mut keys: Vec<(&str, Box<dyn Action>)> = vec![
+        ("secondary-o", Box::new(OpenRecording)),
+        ("secondary-,", Box::new(OpenSettings)),
+    ];
+    if !cfg!(target_os = "windows") {
+        keys.push(("secondary-q", Box::new(Quit)));
+    }
+    let context: Option<Rc<KeyBindingContextPredicate>> = None;
+    let bindings: Vec<KeyBinding> = keys
+        .into_iter()
+        .map(|(keys, action)| {
+            KeyBinding::load(keys, action, context.clone(), false, None, cx).expect("valid keys")
+        })
+        .collect();
+    cx.bind_keys(bindings);
+
+    let version = format!("ubloxide {}", env!("CARGO_PKG_VERSION"));
+    let mut file = vec![MenuItem::action("Open recording…", OpenRecording)];
+    if !cfg!(target_os = "macos") {
+        file.extend([MenuItem::separator(), MenuItem::action("Quit", Quit)]);
+    }
+    let menus = [
+        Menu::new("File").items(file),
+        Menu::new("Settings").items([MenuItem::action("Theme and font…", OpenSettings)]),
+        Menu::new("Version").items([
+            // A label: the action of a disabled item never runs.
+            MenuItem::action(version, CheckForUpdates).disabled(true),
+            MenuItem::separator(),
+            MenuItem::action("Check for updates…", CheckForUpdates),
+        ]),
+    ];
     if cfg!(target_os = "macos") {
-        cx.bind_keys([KeyBinding::new("cmd-q", Quit, None)]);
-        cx.set_menus([Menu::new("ubloxide").items([MenuItem::action("Quit ubloxide", Quit)])]);
-    } else if cfg!(target_os = "linux") {
-        cx.bind_keys([KeyBinding::new("ctrl-q", Quit, None)]);
+        let app_menu = Menu::new("ubloxide").items([MenuItem::action("Quit ubloxide", Quit)]);
+        cx.set_menus([app_menu].into_iter().chain(menus));
+    } else {
+        let owned = menus.into_iter().map(Menu::owned).collect();
+        GlobalState::global_mut(cx).set_app_menus(owned);
     }
 }
