@@ -99,10 +99,11 @@ frames=(
 )
 magick "${frames[@]}" "$here/ubloxide-light.ico"
 
-# macOS: the Dock icon, on Apple's grid as the .icns.
+# macOS: the Dock icon, on Apple's grid as the .icns. The Dock draws at
+# most 256 pt at 2x, and a smaller file decodes faster at startup.
 magick "$light" -sample 64x64 -filter point -resize 832x832 \
-  -background none -gravity center -extent 1024x1024 -strip \
-  "PNG8:$assets/dock-icon-light.png"
+  -background none -gravity center -extent 1024x1024 \
+  -filter Box -resize 512x512 -strip "PNG32:$assets/dock-icon-light.png"
 
 # Both tiles at 4x for the Settings dialog. Linux window lists get the light
 # one on X11.
