@@ -281,7 +281,7 @@ fn item(
         theme.sidebar_foreground
     };
     let (hover, accent, bar) = (theme.list_hover, theme.sidebar_accent, theme.primary);
-    let mono = theme.mono_font_family.clone();
+    let mono = crate::theme::data_font(cx);
     let muted = theme.muted_foreground;
     let is_message = matches!(id, PanelId::Message(_));
     let (workspace, receiver) = (workspace.clone(), receiver.clone());
@@ -300,7 +300,7 @@ fn item(
         .text_sm()
         .text_color(text)
         .cursor_pointer()
-        .when(is_message, |row| row.font_family(mono).text_xs())
+        .when(is_message, |row| row.font(mono).text_xs())
         .when(selected, |row| {
             row.bg(accent).child(
                 div()

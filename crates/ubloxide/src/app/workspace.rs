@@ -31,11 +31,11 @@ use super::recording::{self, ToggleRecording};
 use super::reset;
 use super::tab::{self, DropHint, Mode, OpenReceiver, OpenTab};
 use super::update::{self, Updater};
-use super::{empty_state, sidebar, status_bar};
+use super::{empty_state, settings_dialog, sidebar, status_bar};
 use crate::cli::Options;
 use crate::harness::Bench;
 use crate::panels::PanelId;
-use crate::settings::{self, FontChoice, Settings, ThemeChoice};
+use crate::settings;
 use crate::theme::{self, icons, palette};
 use crate::widgets::format::byte_count;
 
@@ -730,67 +730,13 @@ fn restart_menu(live: usize, cx: &mut Context<Workspace>) -> impl IntoElement + 
         })
 }
 
-/// The menu of the theme, the font, and the updates.
-fn settings_menu(updater: Entity<Updater>) -> impl IntoElement {
+fn settings_button(updater: Entity<Updater>) -> impl IntoElement {
     Button::new("settings")
         .ghost()
         .small()
         .icon(IconName::Settings)
-        .tooltip("Theme, font, and updates")
-        .dropdown_menu_with_anchor(Anchor::TopRight, move |menu: PopupMenu, window, cx| {
-            let current = cx.global::<Settings>().clone();
-            let mut menu = menu.min_w(px(220.)).label("Theme");
-            for choice in ThemeChoice::ALL {
-                menu = menu.item(
-                    PopupMenuItem::new(choice.label())
-                        .checked(current.theme == choice)
-                        .on_click(move |_, window, cx| {
-                            change_settings(|settings| settings.theme = choice, window, cx)
-                        }),
-                );
-            }
-            menu = menu.separator().label("Font");
-            for choice in FontChoice::NAMED {
-                menu = menu.item(
-                    PopupMenuItem::new(choice.label())
-                        .checked(current.font == choice)
-                        .on_click(move |_, window, cx| {
-                            let choice = choice.clone();
-                            change_settings(|settings| settings.font = choice, window, cx)
-                        }),
-                );
-            }
-            let other = match &current.font {
-                FontChoice::Family(family) => format!("Other font: {family}"),
-                _ => "Other font".into(),
-            };
-            // The submenu opens scrolled to the checked family.
-            menu = menu.submenu(other, window, cx, move |mut menu, _, cx| {
-                menu = menu.scrollable(true).min_w(px(220.));
-                for family in theme::installed_fonts(cx) {
-                    let choice = FontChoice::Family(family.clone());
-                    menu = menu.item(
-                        PopupMenuItem::new(family)
-                            .checked(current.font == choice)
-                            .on_click(move |_, window, cx| {
-                                let choice = choice.clone();
-                                change_settings(|settings| settings.font = choice, window, cx)
-                            }),
-                    );
-                }
-                menu
-            });
-            update::menu_items(menu, &updater, cx)
-        })
-}
-
-fn change_settings(edit: impl FnOnce(&mut Settings), window: &mut Window, cx: &mut App) {
-    let mut settings = cx.global::<Settings>().clone();
-    edit(&mut settings);
-    // Without the file the choice holds until the app quits.
-    let _ = settings.save();
-    cx.set_global(settings);
-    theme::apply(Some(window), cx);
+        .tooltip("Settings")
+        .on_click(move |_, window, cx| settings_dialog::open(updater.clone(), window, cx))
 }
 
 /// The module and firmware after the name of a receiver, such as "ZED-F9P
@@ -924,7 +870,7 @@ impl Render for Workspace {
         let brand = palette(cx).brand;
         let (background, foreground, muted) =
             (theme.background, theme.foreground, theme.muted_foreground);
-        let font = theme.font_family.clone();
+        let font = theme::body_font(theme.font_family.clone(), cx);
         let icon = self.icon.clone();
         let title_bar = TitleBar::new().child(
             h_flex()
@@ -971,7 +917,7 @@ impl Render for Workspace {
                         .child(restart_menu(live, cx))
                         .child(record)
                         .children(update::title_bar_item(&self.updater, recording, cx))
-                        .child(settings_menu(self.updater.clone())),
+                        .child(settings_button(self.updater.clone())),
                 ),
         );
 
@@ -1082,7 +1028,7 @@ impl Render for Workspace {
             }))
             .bg(background)
             .text_color(foreground)
-            .font_family(font)
+            .font(font)
             .child(title_bar)
             .child(body)
             .child(status)

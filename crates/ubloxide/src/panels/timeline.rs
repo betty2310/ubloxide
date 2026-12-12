@@ -323,7 +323,7 @@ impl Render for Timeline {
                     .px_1()
                     .text_xs()
                     .text_color(theme.foreground)
-                    .font_family(theme.mono_font_family.clone())
+                    .font(crate::theme::data_font(cx))
                     .child(format!(
                         "{} / {}",
                         clock(in_lap.seconds_since(start)),

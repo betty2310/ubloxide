@@ -26,12 +26,13 @@ pub struct Label {
 
 impl Label {
     pub fn paint(&self, at: Point<Pixels>, anchor: Anchor, window: &mut Window, cx: &mut App) {
+        let mut font = crate::theme::body_font(self.family.clone(), cx);
+        if self.weight != FontWeight::NORMAL {
+            font.weight = self.weight;
+        }
         let run = TextRun {
             len: self.text.len(),
-            font: Font {
-                weight: self.weight,
-                ..font(self.family.clone())
-            },
+            font,
             color: self.color,
             background_color: None,
             underline: None,

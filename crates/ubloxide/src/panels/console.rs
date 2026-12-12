@@ -86,7 +86,7 @@ impl ConsolePanel {
     ) -> Vec<Stateful<Div>> {
         let theme = cx.theme();
         let (active, hover, muted) = (theme.list_active, theme.list_hover, theme.muted_foreground);
-        let font = theme.mono_font_family.clone();
+        let font = crate::theme::data_font(cx);
         let packets = &self.snapshot.state.packets;
         let first_number = packets.first_number();
         range
@@ -104,7 +104,7 @@ impl ConsolePanel {
                     .h(ROW_HEIGHT)
                     .px_2()
                     .gap_3()
-                    .font_family(font.clone())
+                    .font(font.clone())
                     .text_xs()
                     .whitespace_nowrap()
                     .cursor_pointer()

@@ -153,11 +153,7 @@ fn row(name: &'static str, value: impl Into<SharedString>, cx: &App) -> Div {
                 .text_color(theme.muted_foreground)
                 .child(name),
         )
-        .child(
-            div()
-                .font_family(theme.mono_font_family.clone())
-                .child(value.into()),
-        )
+        .child(div().font(crate::theme::data_font(cx)).child(value.into()))
 }
 
 fn note(text: &'static str, level: Level, cx: &App) -> Div {
