@@ -7,6 +7,7 @@ mod layout;
 mod message_setup;
 pub mod overview;
 mod panes;
+mod quick_open;
 pub mod receiver;
 pub mod recording;
 mod reset;
@@ -19,5 +20,11 @@ mod toasts;
 mod update;
 mod workspace;
 
-pub use tab::bind_keys;
+pub use quick_open::OpenQuickOpen;
 pub use workspace::{CheckForUpdates, OpenRecording, OpenSettings, Workspace};
+
+/// The keys of the panes and of quick open.
+pub fn bind_keys(cx: &mut gpui_kit::App) {
+    tab::bind_keys(cx);
+    quick_open::bind_keys(cx);
+}

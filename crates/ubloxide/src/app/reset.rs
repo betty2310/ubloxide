@@ -1,5 +1,5 @@
 //! The restarts of a live receiver: a cold, warm, or hot start of one
-//! receiver from the menu of its sidebar section, or of all live receivers
+//! receiver from the menu of its sidebar row, or of all live receivers
 //! from the floating toolbar.
 //!
 //! The receiver thread runs the reset task (`gnss_link::tasks::reset`) and

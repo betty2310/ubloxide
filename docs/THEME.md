@@ -56,19 +56,33 @@ The window is laid out as in Zed:
   has Cold start, Warm start, Hot start, and Record or Stop recording, and
   each goes to all live receivers. Drag it by its grip; it stays in the
   main area. A replay alone has no toolbar.
-- **Sidebar** (`app/sidebar.rs`): one section for each open receiver, as a
-  project in a multi-root workspace. The header has the receiver's orb, its
-  name, `overview::badges`, and a menu with
-  Identify, Turn on all messages or Restore messages, and Close. An open
-  section lists everything the receiver can show, in the groups Views,
-  Charts, Messages, and Tools. The messages group has one row for each message
-  type that arrived, with its rate. Click an item to reuse the preview tab in
-  the focused pane. Its title appears in italics. If you use italics for the
-  whole app, an eye icon also marks the preview. Double-click the item or the
-  tab to keep it open. Drag a row to put it in any pane. If the view is already
-  open for that receiver, a click selects the tab where it is. The sidebar
-  highlights the focused tab and lightly shades the rows that other panes
-  show. Only the newest receiver starts open.
+- **Sidebar** (`app/sidebar.rs`): the open receivers at the top, and below
+  them one list of everything the selected receiver can show. Thus each view
+  has the same place for all receivers, and the list does not grow with the
+  number of receivers. A receiver row has the receiver's orb, its name,
+  `overview::badges`, and a menu with Identify, Turn on all messages or
+  Restore messages, and Close. Click a receiver to list its views; the
+  selection also follows the focused pane. The groups are Views, Charts,
+  Tools, and Messages, and a click on a heading closes or opens a group. The
+  Messages group has one row for each message type that arrived, with its
+  rate, and a filter. It starts closed, and then shows the pinned types only:
+  MON-RF, NAV-PVT, and SEC-SIG at first. The pin button of a message row
+  changes that. Click an item to reuse the preview tab in the focused pane.
+  Its title appears in italics. If you use italics for the whole app, an eye
+  icon also marks the preview. Double-click the item or the tab to keep it
+  open. Drag a row to put it in any pane. If the view is already open for
+  that receiver, a click selects the tab where it is. With more than one
+  receiver, the Compare button of a row opens the view for all receivers.
+  The sidebar highlights the focused tab and lightly shades the rows that
+  other panes show. When another receiver has the view of a row on screen,
+  the row has a dot in the color of each receiver that shows it. The app
+  saves the closed groups and the pins in `settings.json`.
+- **Quick open** (`app/quick_open.rs`): File > Go to view… (Cmd-P) lists
+  each view of each receiver, with the receiver of the sidebar first. Each
+  word must be in the title of the view or start a part of the receiver's
+  name, so `rx2 sky` finds the sky plot of rx2. Enter opens the view in a
+  tab that stays, and Cmd-Enter opens it in a new pane at the right. With a
+  query, a group of rows opens a view for all receivers, as Compare does.
 - **Panes and tabs** (`app/tab.rs`, `app/panes.rs`): the main area is a tree
   of panes, as in Zed. Each pane has its own tab bar, and each tab shows the
   receiver's orb, the panel title, and the receiver name. At the right of
@@ -104,6 +118,7 @@ The keys of the panes are Zed's. Cmd is Ctrl on Linux and Windows.
 | Split right | Cmd-\\ |
 | Split left, up, down, right | Cmd-K, then an arrow |
 | Compare the view in all receivers | Cmd-K C |
+| Go to a view of a receiver | Cmd-P |
 | Join all panes | Cmd-K J |
 | Close pane | Cmd-K W |
 | Close tab | Cmd-W |
