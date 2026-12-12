@@ -17,7 +17,7 @@ mod widgets;
 use std::rc::Rc;
 use std::time::Instant;
 
-use app::{CheckForUpdates, OpenRecording, OpenSettings};
+use app::{CheckForUpdates, OpenQuickOpen, OpenRecording, OpenSettings};
 use gpui_kit::component::GlobalState;
 use gpui_kit::component::TitleBar;
 use gpui_kit::*;
@@ -91,7 +91,10 @@ fn init_menus(cx: &mut App) {
     cx.bind_keys(bindings);
 
     let version = format!("ubloxide {}", env!("CARGO_PKG_VERSION"));
-    let mut file = vec![MenuItem::action("Open recording…", OpenRecording)];
+    let mut file = vec![
+        MenuItem::action("Open recording…", OpenRecording),
+        MenuItem::action("Go to view…", OpenQuickOpen),
+    ];
     if !cfg!(target_os = "macos") {
         file.extend([MenuItem::separator(), MenuItem::action("Quit", Quit)]);
     }

@@ -1,8 +1,8 @@
 //! The root view, laid out as in Zed: the title bar with the receiver
-//! picker, the sidebar with a section for each receiver, the panes of the
-//! main area with their tabs, and the status bar. While a live receiver is
-//! open, a toolbar floats over the panes with the actions for all live
-//! receivers, as the debug bar of VS Code does.
+//! picker, the sidebar with the receivers and the views of the selected
+//! one, the panes of the main area with their tabs, and the status bar.
+//! While a live receiver is open, a toolbar floats over the panes with the
+//! actions for all live receivers, as the debug bar of VS Code does.
 
 use std::cell::Cell;
 use std::collections::HashMap;
@@ -27,16 +27,18 @@ use super::layout::{self, SavedLayout};
 use super::message_setup::{AllMessagesOn, IdentifyReceiver, ReceiverSetup, RestoreMessages};
 use super::overview::{self, Summary};
 use super::panes::{PaneId, Panes, Place, Side};
+use super::quick_open::{self, OpenQuickOpen, Source};
 use super::receiver::Receiver;
 use super::recording::{self, ToggleRecording};
 use super::reset;
+use super::sidebar::{self, SidebarState};
 use super::tab::{self, DropHint, Mode, OpenReceiver, OpenTab};
 use super::toasts::{self, Toasts};
 use super::update::{self, CheckResult, Updater};
-use super::{empty_state, settings_dialog, sidebar, status_bar};
+use super::{empty_state, settings_dialog, status_bar};
 use crate::cli::Options;
 use crate::harness::Bench;
-use crate::panels::PanelId;
+use crate::panels::{Group, PanelId};
 use crate::settings;
 use crate::theme::{self, icons, palette};
 use crate::widgets::format::byte_count;
@@ -56,7 +58,9 @@ struct ToolbarDrag;
 pub struct Workspace {
     open: Vec<OpenReceiver>,
     /// The receiver on screen: the one of the selected tab of the focused
-    /// pane, or the newest one that the user picked.
+    /// pane, or the one that the user selected in the sidebar after that.
+    /// The sidebar lists its views, and the title bar and the status bar
+    /// show its state.
     active: usize,
     /// The panes of the main area and their tabs.
     panes: Panes<OpenTab>,
@@ -79,6 +83,9 @@ pub struct Workspace {
     first_panel: PanelId,
     record_root: PathBuf,
     sidebar_open: bool,
+    /// The closed groups, the pinned messages, and the message filter of
+    /// the sidebar.
+    sidebar: SidebarState,
     /// The results of actions, shown once each.
     toasts: Toasts,
     /// When the app first saw a receiver record, for the time in the
@@ -137,6 +144,7 @@ impl Workspace {
                 .clone()
                 .unwrap_or_else(session::default_root),
             sidebar_open: true,
+            sidebar: SidebarState::new(options.bench.is_none(), window, cx),
             toasts: Toasts::default(),
             recording_since: None,
             bench: None,
@@ -193,17 +201,12 @@ impl Workspace {
         Session::new(&self.record_root, source::now())
     }
 
-    /// Opens the receiver in a new sidebar section, with its first panel in
-    /// a tab.
+    /// Opens the receiver in a new sidebar row, with its first panel in a
+    /// tab. The tab takes the focus, so the sidebar lists its views.
     fn add(&mut self, config: ReceiverConfig, cx: &mut Context<Self>) {
         let receiver = cx.new(|cx| Receiver::new(config, cx));
         if receiver.read(cx).source().is_live() {
             connect::identify(receiver.read(cx));
-        }
-        // Only the newest receiver shows its items, so that the headers of
-        // the others stay in sight.
-        for open in &mut self.open {
-            open.expanded = false;
         }
         self.open
             .push(OpenReceiver::new(receiver.clone(), self.next_color, cx));
@@ -319,12 +322,18 @@ impl Workspace {
     /// press in a pane focuses it, and a tab that moved under the pointer
     /// would then take the click.
     fn after_focus_change(&mut self, cx: &mut Context<Self>) {
+        self.show_focused_receiver(cx);
+        self.layout_changed(cx);
+    }
+
+    /// Makes the receiver of the focused tab the receiver on screen, which
+    /// is also the one that the sidebar lists.
+    fn show_focused_receiver(&mut self, cx: &mut Context<Self>) {
         let receiver = self.active_tab().map(|tab| tab.receiver.clone());
         if let Some(ix) = receiver.and_then(|receiver| self.position(&receiver)) {
             self.active = ix;
         }
         self.active = self.active.min(self.open.len().saturating_sub(1));
-        self.layout_changed(cx);
         cx.notify();
     }
 
@@ -340,6 +349,39 @@ impl Workspace {
     pub fn open_tab(&mut self, receiver: Entity<Receiver>, panel: PanelId, cx: &mut Context<Self>) {
         self.panes.open(OpenTab { receiver, panel });
         self.after_pane_change(cx);
+    }
+
+    /// Shows the tab where it already is, or in a new pane at the right of
+    /// the focused one.
+    pub fn open_in_split(&mut self, tab: OpenTab, cx: &mut Context<Self>) {
+        if self.panes.find(&tab).is_some() {
+            self.panes.open(tab);
+        } else {
+            self.panes.split(self.panes.focused().id, Side::Right, tab);
+        }
+        self.after_pane_change(cx);
+    }
+
+    /// Opens the list of all views of all receivers, with the receiver that
+    /// the sidebar shows first.
+    fn open_quick_open(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let source = |open: &OpenReceiver| {
+            let receiver = open.receiver().read(cx);
+            let messages = receiver.state().messages.rows();
+            let messages = messages
+                .iter()
+                .map(|row| PanelId::Message(SharedString::from(&row.name)));
+            Source {
+                receiver: open.receiver().clone(),
+                label: receiver.label(),
+                panels: PanelId::ALL.into_iter().chain(messages).collect(),
+            }
+        };
+        let (before, from) = self.open.split_at(self.active.min(self.open.len()));
+        let sources: Vec<Source> = from.iter().chain(before).map(source).collect();
+        if !sources.is_empty() {
+            quick_open::open(cx.entity().downgrade(), sources, window, cx);
+        }
     }
 
     pub fn click_sidebar(&mut self, tab: OpenTab, keep: bool, cx: &mut Context<Self>) {
@@ -388,11 +430,14 @@ impl Workspace {
         self.after_pane_change(cx);
     }
 
-    /// Focuses a pane. A press anywhere in a pane calls it.
+    /// Focuses a pane. A press anywhere in a pane calls it. A press in the
+    /// focused pane brings the sidebar back to its receiver.
     pub fn focus_pane(&mut self, pane: PaneId, cx: &mut Context<Self>) {
         if self.panes.focused().id != pane {
             self.panes.set_focus(pane);
             self.after_focus_change(cx);
+        } else {
+            self.show_focused_receiver(cx);
         }
     }
 
@@ -442,9 +487,13 @@ impl Workspace {
 
     /// One pane for each receiver, with the view of the focused tab.
     pub fn compare(&mut self, cx: &mut Context<Self>) {
-        let Some(tab) = self.active_tab().cloned() else {
-            return;
-        };
+        if let Some(tab) = self.active_tab().cloned() {
+            self.compare_panel(tab.panel, cx);
+        }
+    }
+
+    /// One pane for each receiver, with this view.
+    pub fn compare_panel(&mut self, panel: PanelId, cx: &mut Context<Self>) {
         if self.open.len() < 2 {
             return;
         }
@@ -453,14 +502,13 @@ impl Workspace {
             .iter()
             .map(|open| OpenTab {
                 receiver: open.receiver().clone(),
-                panel: tab.panel.clone(),
+                panel: panel.clone(),
             })
             .collect();
         // Charts and the spectrum are wide, so their panes stack in rows.
         // Four rows leave a chart too little height on a laptop, so four
         // receivers make a 2×2 grid for every view.
-        let wide =
-            matches!(tab.panel, PanelId::Chart(_) | PanelId::Spectrum) && self.open.len() < 4;
+        let wide = matches!(panel, PanelId::Chart(_) | PanelId::Spectrum) && self.open.len() < 4;
         self.panes
             .compare(&wanted, |tab, want| tab.receiver == want.receiver, wide);
         self.after_pane_change(cx);
@@ -515,12 +563,26 @@ impl Workspace {
         }
     }
 
-    /// Shows or hides the items of a receiver in the sidebar.
-    pub fn toggle_expanded(&mut self, ix: usize, cx: &mut Context<Self>) {
-        if let Some(open) = self.open.get_mut(ix) {
-            open.expanded = !open.expanded;
+    /// Lists the views of this receiver in the sidebar. The tabs stay as
+    /// they are; the next change of the focused tab selects its receiver
+    /// again.
+    pub fn show_receiver(&mut self, ix: usize, cx: &mut Context<Self>) {
+        if ix < self.open.len() {
+            self.active = ix;
             cx.notify();
         }
+    }
+
+    /// Shows or hides the rows of a group of the sidebar.
+    pub fn toggle_sidebar_group(&mut self, group: Group, cx: &mut Context<Self>) {
+        self.sidebar.toggle_group(group);
+        cx.notify();
+    }
+
+    /// Pins a message type in the sidebar, or takes its pin away.
+    pub fn toggle_sidebar_pin(&mut self, name: SharedString, cx: &mut Context<Self>) {
+        self.sidebar.toggle_pin(name);
+        cx.notify();
     }
 
     pub fn toggle_sidebar(&mut self, cx: &mut Context<Self>) {
@@ -570,7 +632,7 @@ impl Workspace {
     }
 
     /// Opens the connect dialog. Each receiver it connects gets a sidebar
-    /// section and a tab.
+    /// row and a tab.
     fn open_connect(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let open = self
             .receivers()
@@ -812,6 +874,11 @@ impl Workspace {
             return;
         }
         let receiver = self.open.remove(ix).receiver().clone();
+        // Without a tab, nothing sets the receiver on screen again, so it
+        // must stay the same receiver when one before it closes.
+        if ix < self.active {
+            self.active -= 1;
+        }
         self.panes.retain(|tab| tab.receiver != receiver);
         self.after_pane_change(cx);
     }
@@ -896,7 +963,7 @@ impl Workspace {
                 }))
                 .item(PopupMenuItem::new("Open recording…").on_click(act(Self::open_files)));
             // The actions of one receiver are in the menu of its sidebar
-            // section.
+            // row.
             menu
         })
     }
@@ -1071,9 +1138,10 @@ impl Render for Workspace {
                 .iter()
                 .filter_map(|pane| pane.active_tab().cloned())
                 .collect();
-            let sidebar = self
-                .sidebar_open
-                .then(|| sidebar::render(&self.open, self.active_tab(), &shown, cx));
+            let sidebar = self.sidebar_open.then(|| {
+                let tab = self.active_tab();
+                sidebar::render(&self.sidebar, &self.open, self.active, tab, &shown, cx)
+            });
             let ids: Vec<PaneId> = self.panes.panes().iter().map(|pane| pane.id).collect();
             self.tab_scroll.retain(|id, _| ids.contains(id));
             for id in ids {
@@ -1161,6 +1229,9 @@ impl Render for Workspace {
         tab::on_pane_actions(root, cx)
             .on_action(cx.listener(|this, _: &ToggleRecording, _, cx| this.toggle_recording(cx)))
             .on_action(cx.listener(|this, _: &OpenRecording, _, cx| this.open_files(cx)))
+            .on_action(
+                cx.listener(|this, _: &OpenQuickOpen, window, cx| this.open_quick_open(window, cx)),
+            )
             .on_action(
                 cx.listener(|_, _: &OpenSettings, window, cx| settings_dialog::open(window, cx)),
             )

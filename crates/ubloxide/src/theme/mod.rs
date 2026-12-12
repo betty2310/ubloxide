@@ -47,6 +47,7 @@ pub mod icons {
     pub const PROBLEM: &[u8] = include_bytes!("../../assets/icons/triangle-alert.svg");
     pub const RESET: &[u8] = include_bytes!("../../assets/icons/rotate-ccw.svg");
     pub const GRIP: &[u8] = include_bytes!("../../assets/icons/grip-vertical.svg");
+    pub const PIN: &[u8] = include_bytes!("../../assets/icons/pin.svg");
 }
 
 pub fn icon(svg: &[u8]) -> Icon {

@@ -1,7 +1,7 @@
 //! The choices of the user that last from one run to the next: the theme,
-//! the font, the layout of the panes, and the update choices. They are in
-//! `settings.json` in the config folder of the system, such as
-//! `~/Library/Application Support/ubloxide` on macOS.
+//! the font, the layout of the panes, the sidebar choices, and the update
+//! choices. They are in `settings.json` in the config folder of the system,
+//! such as `~/Library/Application Support/ubloxide` on macOS.
 
 use std::path::PathBuf;
 
@@ -195,6 +195,18 @@ pub fn load_updates() -> Option<Value> {
 /// the caller can ignore it.
 pub fn save_updates(updates: Value) -> std::io::Result<()> {
     write(json!({ "updates": updates }))
+}
+
+/// The closed groups and the pinned message types of the sidebar, as
+/// `app/sidebar.rs` wrote them.
+pub fn load_sidebar() -> Option<Value> {
+    read().get("sidebar").cloned()
+}
+
+/// Saves the choices of the sidebar. A failure only loses them for the next
+/// run, so the caller can ignore it.
+pub fn save_sidebar(sidebar: Value) -> std::io::Result<()> {
+    write(json!({ "sidebar": sidebar }))
 }
 
 /// The file as an object; an empty one when there is no file or it is not

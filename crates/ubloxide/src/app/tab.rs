@@ -80,7 +80,7 @@ pub fn bind_keys(cx: &mut App) {
     cx.bind_keys(bindings);
 }
 
-/// One receiver open in the window, with its section in the sidebar.
+/// One receiver open in the window, with its row in the sidebar.
 pub struct OpenReceiver {
     receiver: Entity<Receiver>,
     /// Lives as long as the receiver is open: it holds the saved output
@@ -93,8 +93,6 @@ pub struct OpenReceiver {
     /// Picks the color of the receiver in the sidebar and in its tabs. It
     /// does not change when another receiver closes.
     color_ix: usize,
-    /// The sidebar shows the items of the receiver.
-    pub expanded: bool,
     /// Polls the receiver after a reset until it has a fix again.
     reset_poll: Option<Task<()>>,
     /// Redraws the window when the receiver has news.
@@ -110,7 +108,6 @@ impl OpenReceiver {
             receiver,
             panels: HashMap::new(),
             color_ix,
-            expanded: true,
             reset_poll: None,
         }
     }
