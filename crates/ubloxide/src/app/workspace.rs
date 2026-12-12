@@ -31,7 +31,8 @@ use super::receiver::Receiver;
 use super::recording::{self, ToggleRecording};
 use super::reset;
 use super::tab::{self, DropHint, Mode, OpenReceiver, OpenTab};
-use super::update::{self, Updater};
+use super::toasts::{self, Toasts};
+use super::update::{self, CheckResult, Updater};
 use super::{empty_state, settings_dialog, sidebar, status_bar};
 use crate::cli::Options;
 use crate::harness::Bench;
@@ -78,9 +79,8 @@ pub struct Workspace {
     first_panel: PanelId,
     record_root: PathBuf,
     sidebar_open: bool,
-    /// What the newest action for all receivers did, such as \"No u-blox
-    /// receiver found.\"
-    notice: Option<SharedString>,
+    /// The results of actions, shown once each.
+    toasts: Toasts,
     /// When the app first saw a receiver record, for the time in the
     /// recording strip of the title bar.
     recording_since: Option<Instant>,
@@ -101,6 +101,7 @@ pub struct Workspace {
     icon: Arc<Image>,
     _appearance: Subscription,
     _updater: Subscription,
+    _update_checks: Subscription,
 }
 
 impl Workspace {
@@ -112,6 +113,7 @@ impl Workspace {
     ) -> Self {
         // A measurement must not use the network.
         let updater = cx.new(|cx| Updater::new(options.bench.is_none(), cx));
+        toasts::init(cx);
         let mut this = Self {
             open: Vec::new(),
             active: 0,
@@ -135,10 +137,14 @@ impl Workspace {
                 .clone()
                 .unwrap_or_else(session::default_root),
             sidebar_open: true,
-            notice: None,
+            toasts: Toasts::default(),
             recording_since: None,
             bench: None,
             _updater: cx.observe(&updater, |_, _, cx| cx.notify()),
+            _update_checks: cx.subscribe(&updater, |this, _, result: &CheckResult, cx| {
+                this.toasts.push(result.toast());
+                cx.notify();
+            }),
             updater,
             menu_bar: (!cfg!(target_os = "macos")).then(|| AppMenuBar::new(cx)),
             toolbar_at: None,
@@ -585,8 +591,25 @@ impl Workspace {
     fn toggle_recording(&mut self, cx: &mut Context<Self>) {
         let receivers = self.receivers();
         if recording::is_recording(&receivers, cx) {
+            let files: Vec<PathBuf> = receivers
+                .iter()
+                .filter_map(|receiver| {
+                    Some(receiver.read(cx).link().recording.as_ref()?.path.clone())
+                })
+                .collect();
             recording::stop(&receivers, cx);
-            self.notice = None;
+            let count = match files.len() {
+                1 => "1 file".to_owned(),
+                count => format!("{count} files"),
+            };
+            let folder = files
+                .first()
+                .and_then(|file| file.parent())
+                .map_or_else(String::new, |dir| format!(" in {}", dir.display()));
+            self.toasts.push(toasts::success(
+                "Recording stopped",
+                format!("Saved {count}{folder}."),
+            ));
             return cx.notify();
         }
         let session = self.new_session();
@@ -602,11 +625,15 @@ impl Workspace {
                 })
             })
             .collect();
-        // The recording strip replaces this notice once the files open.
-        self.notice = Some(if live.is_empty() {
-            "No live receiver to record.".into()
+        // The recording strip in the title bar shows the files once they
+        // open.
+        self.toasts.push(if live.is_empty() {
+            toasts::warning("Record", "No live receiver to record.")
         } else {
-            "Starting the recording…".into()
+            toasts::info(
+                "Starting the recording…",
+                "Each receiver turns on all messages first.",
+            )
         });
         for (setup, path) in live {
             setup.update(cx, |setup, cx| setup.all_messages_on_then_record(path, cx));
@@ -625,10 +652,14 @@ impl Workspace {
                 sent += 1;
             }
         }
-        // The status bar and the sidebar show the restart of each receiver.
+        // The status bar and the sidebar show the restart of each receiver,
+        // and a toast its first fix.
         if ix.is_none() {
             let receivers = if sent == 1 { "receiver" } else { "receivers" };
-            self.notice = Some(format!("{} sent to {sent} {receivers}.", kind.label()).into());
+            self.toasts.push(toasts::info(
+                kind.label(),
+                format!("Sent to {sent} live {receivers}."),
+            ));
         }
         cx.notify();
     }
@@ -964,7 +995,14 @@ impl Render for Workspace {
         match (recording, self.recording_since) {
             (true, None) => {
                 self.recording_since = Some(Instant::now());
-                self.notice = None;
+                let folder = receivers.iter().find_map(|receiver| {
+                    let file = &receiver.read(cx).link().recording.as_ref()?.path;
+                    Some(file.parent()?.display().to_string())
+                });
+                self.toasts.push(toasts::success(
+                    "Recording started",
+                    folder.unwrap_or_default(),
+                ));
             }
             (false, Some(_)) => self.recording_since = None,
             _ => {}
@@ -982,8 +1020,7 @@ impl Render for Workspace {
 
         let theme = cx.theme();
         let brand = palette(cx).brand;
-        let (background, foreground, muted) =
-            (theme.background, theme.foreground, theme.muted_foreground);
+        let (background, foreground) = (theme.background, theme.foreground);
         let font = theme::body_font(theme.font_family.clone(), cx);
         let icon = self.icon.clone();
         let title_bar = TitleBar::new().child(
@@ -1011,11 +1048,6 @@ impl Render for Workspace {
                 }))
                 .child(picker)
                 .children(strip)
-                .children(
-                    self.notice
-                        .clone()
-                        .map(|notice| div().text_xs().text_color(muted).truncate().child(notice)),
-                )
                 .child(div().flex_1())
                 // The title bar is a drag area. On Windows a press there
                 // starts the system move loop, which swallows the release,
@@ -1117,6 +1149,7 @@ impl Render for Workspace {
             .map(|(_, open)| open)
             .collect();
         let status = status_bar::render(self.open.get(self.active), &others, self.sidebar_open, cx);
+        self.toasts.show(&self.open, window, cx);
 
         let root = v_flex()
             .size_full()

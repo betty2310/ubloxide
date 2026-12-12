@@ -15,6 +15,7 @@ mod sidebar;
 mod status_bar;
 pub mod sync;
 mod tab;
+mod toasts;
 mod update;
 mod workspace;
 

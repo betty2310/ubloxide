@@ -68,7 +68,7 @@ impl ReceiverSetup {
         self.setup.has_saved()
     }
 
-    /// One line for the status bar, such as "112 messages on (USB), saved
+    /// One line for the toast of the setup, such as "112 messages on (USB), saved
     /// 575 values".
     pub fn summary(&self) -> Option<String> {
         self.setup.summary()
