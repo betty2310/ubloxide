@@ -58,7 +58,9 @@ struct ToolbarDrag;
 pub struct Workspace {
     open: Vec<OpenReceiver>,
     /// The receiver on screen: the one of the selected tab of the focused
-    /// pane, or the newest one that the user picked.
+    /// pane, or the one that the user selected in the sidebar after that.
+    /// The sidebar lists its views, and the title bar and the status bar
+    /// show its state.
     active: usize,
     /// The panes of the main area and their tabs.
     panes: Panes<OpenTab>,
@@ -630,7 +632,7 @@ impl Workspace {
     }
 
     /// Opens the connect dialog. Each receiver it connects gets a sidebar
-    /// section and a tab.
+    /// row and a tab.
     fn open_connect(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let open = self
             .receivers()
@@ -872,6 +874,11 @@ impl Workspace {
             return;
         }
         let receiver = self.open.remove(ix).receiver().clone();
+        // Without a tab, nothing sets the receiver on screen again, so it
+        // must stay the same receiver when one before it closes.
+        if ix < self.active {
+            self.active -= 1;
+        }
         self.panes.retain(|tab| tab.receiver != receiver);
         self.after_pane_change(cx);
     }

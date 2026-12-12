@@ -149,8 +149,9 @@ pub struct SidebarState {
 
 impl SidebarState {
     pub fn new(saves: bool, window: &mut Window, cx: &mut Context<Workspace>) -> Self {
-        let mut choices = settings::load_sidebar()
-            .filter(|_| saves)
+        let mut choices = saves
+            .then(settings::load_sidebar)
+            .flatten()
             .map_or_else(Choices::default, |value| Choices::from_json(&value));
         choices.pins.sort();
         choices.pins.dedup();
@@ -362,34 +363,35 @@ fn view_list(
             }
             continue;
         }
-        let message_row = |name: &SharedString, pinned: bool, cx: &App| {
+        let message_row = |name: &SharedString, rate: Rate, pinned: bool, cx: &App| Row {
+            rate: Some(rate),
+            pinned: Some(pinned),
+            ..new_row(PanelId::Message(name.clone()), cx)
+        };
+        let pins = &state.choices.pins;
+        for name in pins {
             let rate = messages
                 .iter()
                 .find(|(arrived, _)| arrived == name)
                 .map_or_else(|| ("no data".into(), false), |(_, rate)| rate.clone());
-            Row {
-                rate: Some(rate),
-                pinned: Some(pinned),
-                ..new_row(PanelId::Message(name.clone()), cx)
-            }
-        };
-        let pins = &state.choices.pins;
-        for name in pins {
-            let row = message_row(name, true, cx);
+            let row = message_row(name, rate, true, cx);
             list = list.child(view_row(row, cx));
         }
         if !is_open {
             continue;
         }
         let query = state.filter.read(cx).value().trim().to_lowercase();
-        let rest: Vec<&SharedString> = messages
+        let has_query =
+            |name: &SharedString| query.is_empty() || name.to_lowercase().contains(&query);
+        let rest: Vec<&(SharedString, Rate)> = messages
             .iter()
-            .map(|(name, _)| name)
-            .filter(|name| !pins.contains(name) && name.to_lowercase().contains(&query))
+            .filter(|(name, _)| !pins.contains(name) && has_query(name))
             .collect();
+        // The pinned rows above the filter always show, so a pinned type
+        // that matches is a match too.
         let note = if messages.is_empty() {
             Some("None yet")
-        } else if rest.is_empty() && !query.is_empty() {
+        } else if rest.is_empty() && !pins.iter().any(has_query) {
             Some("No message type matches")
         } else {
             None
@@ -402,8 +404,8 @@ fn view_list(
                     .prefix(Icon::new(IconName::Search).size_3().text_color(muted)),
             ),
         );
-        for name in rest {
-            let row = message_row(name, false, cx);
+        for (name, rate) in rest {
+            let row = message_row(name, rate.clone(), false, cx);
             list = list.child(view_row(row, cx));
         }
         list = list.children(note.map(|note| {
@@ -507,6 +509,9 @@ fn receiver_menu(
         })
 }
 
+/// The rate of a message type as text, and whether the type still arrives.
+type Rate = (SharedString, bool);
+
 /// How a row shows that its panel is on screen.
 #[derive(Clone, Copy, PartialEq)]
 enum Mark {
@@ -522,8 +527,8 @@ struct Row {
     tab: OpenTab,
     /// The color of the receiver, for the row while it is dragged.
     color: Hsla,
-    /// For a message type: its rate, and whether it still arrives.
-    rate: Option<(SharedString, bool)>,
+    /// For a message type: its rate.
+    rate: Option<Rate>,
     /// For a message type: whether it is pinned.
     pinned: Option<bool>,
     mark: Mark,
@@ -669,7 +674,7 @@ fn view_row(row: Row, cx: &mut Context<Workspace>) -> AnyElement {
 /// Each message type that arrived, with its rate and whether it still
 /// arrives. The rate is the message monitor's rate over the last seconds,
 /// so a type that stops goes to 0 Hz.
-fn message_rows(state: &ReceiverState) -> Vec<(SharedString, (SharedString, bool))> {
+fn message_rows(state: &ReceiverState) -> Vec<(SharedString, Rate)> {
     state
         .messages
         .rows()

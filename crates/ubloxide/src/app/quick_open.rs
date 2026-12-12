@@ -209,7 +209,10 @@ impl Render for QuickOpen {
         } else {
             "Ctrl-Enter"
         };
-        let (confirm, changed) = (cx.entity(), cx.entity());
+        // The list keeps these closures after the dialog closes. A strong
+        // handle would then keep this view, and with it each receiver, alive
+        // after the receiver closes, and its thread would not stop.
+        let (confirm, changed) = (cx.weak_entity(), cx.weak_entity());
         let mut command = Command::new(&self.state)
             // The rows already are the matches of the query.
             .filterable(false)
@@ -235,9 +238,11 @@ impl Render for QuickOpen {
                     .child(format!("{split_key}: open in a split"))
                     .child("Esc: close")
             })
-            .on_query(move |_, _, cx| changed.update(cx, |_, cx| cx.notify()))
+            .on_query(move |_, _, cx| {
+                let _ = changed.update(cx, |_, cx| cx.notify());
+            })
             .on_confirm(move |index, window, cx| {
-                confirm.update(cx, |this, cx| this.run(index, false, window, cx))
+                let _ = confirm.update(cx, |this, cx| this.run(index, false, window, cx));
             });
         for group in groups {
             command = command.group(group);

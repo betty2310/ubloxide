@@ -46,7 +46,8 @@ The window is laid out as in Zed:
 - **Title bar** (`app/workspace.rs`): one flat `theme.title_bar` color, as
   in Zed. At the left are the menus on Windows and Linux and the receiver
   picker. At the right are the app icon and name. The receiver on screen
-  is the one of the selected tab of the focused pane. The picker names it
+  is the one of the selected tab of the focused pane, or the one that was
+  selected in the sidebar after that. The picker names it
   with its orb and `overview::badges`, lists the receivers the same way, and
   has the ways to add one. While a receiver records, a red strip shows its
   file, the time, and the size. Before the app name, the title bar shows an

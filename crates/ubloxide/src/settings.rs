@@ -1,7 +1,7 @@
 //! The choices of the user that last from one run to the next: the theme,
-//! the font, the layout of the panes, and the update choices. They are in
-//! `settings.json` in the config folder of the system, such as
-//! `~/Library/Application Support/ubloxide` on macOS.
+//! the font, the layout of the panes, the sidebar choices, and the update
+//! choices. They are in `settings.json` in the config folder of the system,
+//! such as `~/Library/Application Support/ubloxide` on macOS.
 
 use std::path::PathBuf;
 
