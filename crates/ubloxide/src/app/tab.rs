@@ -14,7 +14,7 @@ use gpui_kit::component::menu::{DropdownMenu as _, PopupMenu};
 use gpui_kit::component::tab::{Tab, TabBar};
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{
-    ActiveTheme as _, Disableable as _, IconName, Sizable as _, h_flex, v_flex,
+    ActiveTheme as _, Disableable as _, Icon, IconName, Sizable as _, h_flex, v_flex,
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -494,6 +494,7 @@ fn render_pane(
     let theme = cx.theme();
     let (muted, primary, drop_bg) = (theme.muted_foreground, theme.primary, theme.drop_target);
     let mono = crate::theme::data_font(cx);
+    let italic_theme = mono.style == FontStyle::Italic;
     let focused = frame.many && id == frame.focus;
     let find = |receiver: &Entity<Receiver>, open: &[OpenReceiver]| {
         open.iter().position(|o| o.receiver() == receiver)
@@ -513,8 +514,13 @@ fn render_pane(
                 cx.stop_propagation();
                 this.close_tab(id, ix, cx);
             }));
+        let preview = pane.preview == Some(ix);
         let suffix = h_flex()
             .gap_1()
+            .when(!italic_theme, |suffix| suffix.not_italic())
+            .when(preview && italic_theme, |suffix| {
+                suffix.child(Icon::new(IconName::Eye).size_3().text_color(muted))
+            })
             .child(
                 div()
                     .text_xs()
@@ -534,6 +540,17 @@ fn render_pane(
             )
             .label(tab.panel.title())
             .suffix(suffix)
+            .when(matches!(tab.panel, PanelId::Message(_)), |item| {
+                item.font(mono.clone())
+            })
+            .when(preview, |item| {
+                item.italic().tooltip(|window, cx| {
+                    Tooltip::new("Double-click to keep this tab").build(window, cx)
+                })
+            })
+            .on_click(cx.listener(move |this, event: &ClickEvent, _, cx| {
+                this.click_tab(id, ix, event.click_count() == 2, cx)
+            }))
             .on_drag(tab.clone(), move |tab, _, _, cx| {
                 TabPreview::build(tab, color, cx)
             })
@@ -553,11 +570,7 @@ fn render_pane(
                     inset: true,
                 }])
             });
-        tab_items.push(if matches!(tab.panel, PanelId::Message(_)) {
-            item.font(mono.clone())
-        } else {
-            item
-        });
+        tab_items.push(item);
     }
 
     let selected = pane.active_tab().map(|tab| tab.panel.title());
@@ -579,8 +592,7 @@ fn render_pane(
                     this.drop_tab(dragged.clone(), id, Place::End, cx)
                 })),
         )
-        .suffix(pane_buttons(id, selected, frame, cx))
-        .on_click(cx.listener(move |this, ix: &usize, _, cx| this.click_tab(id, *ix, cx)));
+        .suffix(pane_buttons(id, selected, frame, cx));
     let tab_bar = match frame.tab_scroll.get(&id) {
         Some(scroll) => tab_bar.track_scroll(scroll),
         None => tab_bar,

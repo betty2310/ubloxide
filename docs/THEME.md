@@ -35,10 +35,13 @@ The window is laid out as in Zed:
   Identify, Turn on all messages or Restore messages, and Close. An open
   section lists everything the receiver can show, in the groups Views,
   Charts, Messages, and Tools. The messages group has one row for each message
-  type that arrived, with its rate. A click opens the item in a tab of the
-  focused pane, and a drag puts it in any pane. The row of the focused tab is
-  selected; the rows that other panes show have a faint fill. Only the newest
-  receiver starts open.
+  type that arrived, with its rate. Click an item to reuse the preview tab in
+  the focused pane. Its title appears in italics. If you use italics for the
+  whole app, an eye icon also marks the preview. Double-click the item or the
+  tab to keep it open. Drag a row to put it in any pane. If the view is already
+  open for that receiver, a click selects the tab where it is. The sidebar
+  highlights the focused tab and lightly shades the rows that other panes
+  show. Only the newest receiver starts open.
 - **Panes and tabs** (`app/tab.rs`, `app/panes.rs`): the main area is a tree
   of panes, as in Zed. Each pane has its own tab bar, and each tab shows the
   receiver's orb, the panel title, and the receiver name. At the right of
@@ -59,8 +62,9 @@ The window is laid out as in Zed:
   a receiver, and Earth, drawn in the theme colors behind a note and its
   actions. Use `empty_state::render` when a whole view has nothing to show.
 
-A moment after each change, the app saves the panes and their tabs in
-`settings.json` (`app/layout.rs`). Each tab names its receiver by its source: the file
+Compare, Split, and drag and drop keep the views you place. The app saves
+the panes and their kept tabs in `settings.json` (`app/layout.rs`). It skips
+temporary previews. Each tab names its receiver by its source: the file
 path, the serial port, or the TCP address. When a receiver with a saved
 source opens again, the saved panes come back with its tabs; the tabs of
 receivers that are not open are left out, and an empty pane closes. A run

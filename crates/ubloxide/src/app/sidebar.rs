@@ -1,7 +1,7 @@
 //! The list at the left of the window: a section for each open receiver,
 //! as a project in a multi-root workspace. A section lists every view,
-//! chart, and message type of its receiver, and a click opens the item in a
-//! tab of the focused pane. A row can also be dragged into a pane, or onto
+//! chart, and message type of its receiver. A click previews the item in the
+//! focused pane. A row can also be dragged into a pane, or onto
 //! a pane's edge to open it in a new split. The menu of a section has the
 //! actions of that receiver.
 
@@ -284,13 +284,17 @@ fn item(
     let mono = crate::theme::data_font(cx);
     let muted = theme.muted_foreground;
     let is_message = matches!(id, PanelId::Message(_));
-    let (workspace, receiver) = (workspace.clone(), receiver.clone());
+    let workspace = workspace.clone();
     let title = id.title();
+    let tab = OpenTab {
+        receiver: receiver.clone(),
+        panel: id,
+    };
     h_flex()
         .id(SharedString::from(format!(
             "sidebar-{}-{}-{title}",
             receiver.entity_id(),
-            id.key()
+            tab.panel.key()
         )))
         .relative()
         .h(px(26.))
@@ -317,16 +321,13 @@ fn item(
         .when(!selected, |row| row.hover(move |style| style.bg(hover)))
         .child(div().flex_1().truncate().child(title))
         .children(rate.map(|(rate, _)| div().text_xs().text_color(muted).child(rate)))
-        .on_drag(
-            OpenTab {
-                receiver: receiver.clone(),
-                panel: id.clone(),
-            },
-            move |tab, _, _, cx| TabPreview::build(tab, color, cx),
-        )
-        .on_click(move |_, _, cx| {
-            let receiver = receiver.clone();
-            let _ = workspace.update(cx, |this, cx| this.open_tab(receiver, id.clone(), cx));
+        .on_drag(tab.clone(), move |tab, _, _, cx| {
+            TabPreview::build(tab, color, cx)
+        })
+        .on_click(move |event, _, cx| {
+            let _ = workspace.update(cx, |this, cx| {
+                this.click_sidebar(tab.clone(), event.click_count() == 2, cx);
+            });
         })
         .into_any_element()
 }

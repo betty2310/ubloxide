@@ -56,6 +56,8 @@ pub struct Pane<T> {
     pub id: PaneId,
     pub tabs: Vec<T>,
     pub active: usize,
+    /// The sidebar reuses this tab even when a different tab is selected.
+    pub preview: Option<usize>,
 }
 
 impl<T> Pane<T> {
@@ -63,10 +65,25 @@ impl<T> Pane<T> {
         self.tabs.get(self.active)
     }
 
+    fn insert(&mut self, ix: usize, tab: T) {
+        if let Some(preview) = &mut self.preview
+            && ix <= *preview
+        {
+            *preview += 1;
+        }
+        self.tabs.insert(ix, tab);
+        self.active = ix;
+    }
+
     /// Removes a tab and keeps the selection on the same tab, or on its
     /// neighbor when the selected tab goes.
     fn remove(&mut self, ix: usize) -> T {
         let tab = self.tabs.remove(ix);
+        self.preview = match self.preview {
+            Some(i) if i == ix => None,
+            Some(i) if i > ix => Some(i - 1),
+            other => other,
+        };
         if ix < self.active || self.active >= self.tabs.len() {
             self.active = self.active.saturating_sub(1);
         }
@@ -127,6 +144,7 @@ impl<T: Clone + PartialEq> Default for Panes<T> {
                 id: 0,
                 tabs: Vec::new(),
                 active: 0,
+                preview: None,
             }),
             focus: 0,
             zoomed: None,
@@ -218,12 +236,37 @@ impl<T: Clone + PartialEq> Panes<T> {
     /// pane.
     pub fn open(&mut self, tab: T) {
         if let Some((id, ix)) = self.find(&tab) {
-            return self.select(id, ix);
+            self.select(id, ix);
+            return self.keep_active();
         }
         let focus = self.focused().id;
         if let Some(pane) = self.pane_mut(focus) {
-            pane.tabs.push(tab);
-            pane.active = pane.tabs.len() - 1;
+            pane.insert(pane.tabs.len(), tab);
+        }
+    }
+
+    /// Selects an existing tab anywhere before reusing the focused pane's
+    /// preview. Returns the replaced tab so the workspace can drop its view.
+    pub fn preview(&mut self, tab: T) -> Option<T> {
+        if let Some((id, ix)) = self.find(&tab) {
+            self.select(id, ix);
+            return None;
+        }
+        let pane = self.pane_mut(self.focus)?;
+        if let Some(ix) = pane.preview {
+            pane.active = ix;
+            return Some(std::mem::replace(&mut pane.tabs[ix], tab));
+        }
+        pane.insert(pane.tabs.len(), tab);
+        pane.preview = Some(pane.active);
+        None
+    }
+
+    pub fn keep_active(&mut self) {
+        if let Some(pane) = self.pane_mut(self.focus)
+            && pane.preview == Some(pane.active)
+        {
+            pane.preview = None;
         }
     }
 
@@ -276,6 +319,7 @@ impl<T: Clone + PartialEq> Panes<T> {
             id: new_id,
             tabs: vec![tab],
             active: 0,
+            preview: None,
         };
         let split_id = self.next_id;
         self.next_id += 1;
@@ -308,8 +352,7 @@ impl<T: Clone + PartialEq> Panes<T> {
                         _ => pane.tabs.len(),
                     };
                     let at = at.min(pane.tabs.len());
-                    pane.tabs.insert(at, tab);
-                    pane.active = at;
+                    pane.insert(at, tab);
                     return self.set_focus(to);
                 }
                 Place::Split(_) => {}
@@ -326,8 +369,7 @@ impl<T: Clone + PartialEq> Panes<T> {
                     Place::Before(ix) => ix.min(pane.tabs.len()),
                     _ => pane.tabs.len(),
                 };
-                pane.tabs.insert(at, tab);
-                pane.active = at;
+                pane.insert(at, tab);
                 self.set_focus(to);
             }
         }
@@ -355,8 +397,7 @@ impl<T: Clone + PartialEq> Panes<T> {
                     Place::Before(ix) => ix.min(pane.tabs.len()),
                     _ => pane.tabs.len(),
                 };
-                pane.tabs.insert(at, tab);
-                pane.active = at;
+                pane.insert(at, tab);
                 self.set_focus(to);
             }
         }
@@ -368,8 +409,10 @@ impl<T: Clone + PartialEq> Panes<T> {
         let mut emptied = Vec::new();
         for pane in self.panes_mut() {
             let selected = pane.active_tab().cloned();
+            let preview = pane.preview.map(|ix| pane.tabs[ix].clone());
             let before = pane.tabs.len();
             pane.tabs.retain(&keep);
+            pane.preview = preview.and_then(|p| pane.tabs.iter().position(|t| *t == p));
             pane.active = selected
                 .and_then(|s| pane.tabs.iter().position(|t| *t == s))
                 .unwrap_or(pane.tabs.len().saturating_sub(1));
@@ -392,11 +435,12 @@ impl<T: Clone + PartialEq> Panes<T> {
         if wanted.is_empty() {
             return;
         }
-        let tabs: Vec<T> = self
-            .panes()
-            .into_iter()
-            .flat_map(|p| p.tabs.clone())
+        let old = self.panes();
+        let previews: Vec<T> = old
+            .iter()
+            .filter_map(|p| p.preview.map(|ix| p.tabs[ix].clone()))
             .collect();
+        let tabs = old.into_iter().flat_map(|p| p.tabs.clone());
         let focused = self.active_tab().cloned();
         let mut groups: Vec<Vec<T>> = vec![Vec::new(); wanted.len()];
         let mut homeless = Vec::new();
@@ -425,7 +469,14 @@ impl<T: Clone + PartialEq> Panes<T> {
             if ix == focus_ix {
                 focus = id;
             }
-            panes.push(Node::Pane(Pane { id, tabs, active }));
+            // Keep the compared view, but leave unrelated previews reusable.
+            let preview = tabs.iter().position(|t| t != want && previews.contains(t));
+            panes.push(Node::Pane(Pane {
+                id,
+                tabs,
+                active,
+                preview,
+            }));
         }
         self.root = if panes.len() == 4 && !wide {
             let bottom = panes.split_off(2);
@@ -466,8 +517,17 @@ impl<T: Clone + PartialEq> Panes<T> {
         let active = focused
             .and_then(|f| tabs.iter().position(|t| *t == f))
             .unwrap_or(0);
-        let id = self.focused().id;
-        self.root = Node::Pane(Pane { id, tabs, active });
+        let pane = self.focused();
+        let id = pane.id;
+        let preview = pane
+            .preview
+            .and_then(|ix| tabs.iter().position(|t| *t == pane.tabs[ix]));
+        self.root = Node::Pane(Pane {
+            id,
+            tabs,
+            active,
+            preview,
+        });
         self.focus = id;
         self.zoomed = None;
     }
@@ -484,12 +544,19 @@ impl<T: Clone + PartialEq> Panes<T> {
     /// The tree without ids, with each tab as `save` makes it, and the place
     /// of the focused pane in [`Self::panes`].
     pub fn save<U>(&self, save: impl Fn(&T) -> U) -> (Saved<U>, usize) {
-        fn walk<T, U>(node: &Node<T>, save: &impl Fn(&T) -> U) -> Saved<U> {
+        fn walk<T: Clone, U>(node: &Node<T>, save: &impl Fn(&T) -> U) -> Saved<U> {
             match node {
-                Node::Pane(pane) => Saved::Pane {
-                    tabs: pane.tabs.iter().map(save).collect(),
-                    active: pane.active,
-                },
+                Node::Pane(pane) => {
+                    // A temporary preview must not come back as a kept tab.
+                    let mut pane = pane.clone();
+                    if let Some(ix) = pane.preview {
+                        pane.remove(ix);
+                    }
+                    Saved::Pane {
+                        tabs: pane.tabs.iter().map(save).collect(),
+                        active: pane.active,
+                    }
+                }
                 Node::Split(split) => Saved::Split {
                     axis: split.axis,
                     sizes: split.sizes.clone(),
@@ -523,7 +590,12 @@ impl<T: Clone + PartialEq> Panes<T> {
                         .count();
                     let tabs: Vec<T> = tabs.iter().filter_map(open).collect();
                     let active = before.min(tabs.len().saturating_sub(1));
-                    Node::Pane(Pane { id, tabs, active })
+                    Node::Pane(Pane {
+                        id,
+                        tabs,
+                        active,
+                        preview: None,
+                    })
                 }
                 Saved::Split {
                     axis,
@@ -944,6 +1016,79 @@ mod tests {
         panes.open((1, "pvt"));
         assert_eq!(tabs_of(&panes)[0], vec![(1, "sky"), (1, "pvt")]);
         assert_eq!(panes.pane(b).unwrap().tabs, vec![(2, "sky")]);
+    }
+
+    #[test]
+    fn browsing_reuses_only_the_focused_preview_and_finds_tabs_across_panes() {
+        let mut panes = with(&[(1, "sky")]);
+        let left = panes.focused().id;
+        let right = panes.split(left, Side::Right, (2, "sky"));
+        assert_eq!(panes.preview((2, "signals")), None);
+        panes.set_focus(left);
+        panes.preview((1, "signals"));
+        assert_eq!(panes.preview((2, "signals")), None);
+        assert_eq!(panes.focused().id, right);
+        panes.preview((2, "sky"));
+        assert_eq!(panes.preview((2, "health")), Some((2, "signals")));
+        assert_eq!(panes.active_tab(), Some(&(2, "health")));
+        assert_eq!(
+            tabs_of(&panes),
+            vec![
+                vec![(1, "sky"), (1, "signals")],
+                vec![(2, "sky"), (2, "health")]
+            ]
+        );
+    }
+
+    #[test]
+    fn keeping_a_preview_from_the_tab_or_sidebar_saves_it_once() {
+        let mut panes = with(&[(1, "sky")]);
+        panes.preview((1, "health"));
+        panes.keep_active();
+        panes.preview((1, "signals"));
+        panes.open((1, "signals"));
+        panes.preview((1, "raw"));
+        let (saved, focus) = panes.save(|tab| *tab);
+        let back = Panes::restore(&saved, focus, |tab| Some(*tab));
+        assert_eq!(
+            back.focused().tabs,
+            [(1, "sky"), (1, "health"), (1, "signals")]
+        );
+        assert_eq!(back.active_tab(), Some(&(1, "signals")));
+        assert_eq!(panes.active_tab(), Some(&(1, "raw")));
+    }
+
+    #[test]
+    fn moving_a_preview_keeps_it_and_leaves_other_previews_in_place() {
+        let mut panes = with(&[(1, "pvt")]);
+        let left = panes.focused().id;
+        panes.preview((1, "sky"));
+        let right = panes.split(left, Side::Right, (2, "pvt"));
+        panes.preview((2, "sky"));
+        panes.place((1, "sky"), right, Place::Before(0));
+        panes.close_tab(right, 1);
+        assert_eq!(panes.preview((2, "raw")), Some((2, "sky")));
+        assert_eq!(panes.focused().tabs, [(1, "sky"), (2, "raw")]);
+        assert_eq!(panes.pane(left).unwrap().preview, None);
+        panes.retain(|t| t.0 != 2);
+        assert_eq!(panes.preview((1, "health")), None);
+    }
+
+    #[test]
+    fn compare_keeps_the_compared_tabs_and_reuses_other_previews() {
+        let mut panes = with(&[(1, "pvt")]);
+        panes.preview((1, "sky"));
+        panes.split(panes.focused().id, Side::Right, (2, "pvt"));
+        panes.preview((2, "raw"));
+        panes.preview((1, "sky"));
+        panes.compare(&[(1, "sky"), (2, "sky")], |a, b| a.0 == b.0, false);
+        assert_eq!(panes.preview((1, "signals")), None);
+        panes.preview((2, "sky"));
+        assert_eq!(panes.preview((2, "health")), Some((2, "raw")));
+        panes.join();
+        assert_eq!(panes.preview((2, "signals")), Some((2, "health")));
+        assert!(panes.find(&(1, "sky")).is_some());
+        assert!(panes.find(&(2, "sky")).is_some());
     }
 
     #[test]
