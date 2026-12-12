@@ -4,7 +4,8 @@
 use gpui_kit::component::button::{Button, ButtonGroup, ButtonVariants as _};
 use gpui_kit::component::select::{SearchableVec, Select, SelectEvent, SelectItem, SelectState};
 use gpui_kit::component::{
-    ActiveTheme as _, IndexPath, Selectable as _, Sizable as _, WindowExt as _, h_flex, v_flex,
+    ActiveTheme as _, IndexPath, Selectable as _, Sizable as _, ThemeMode, WindowExt as _, h_flex,
+    v_flex,
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -26,14 +27,70 @@ impl SelectItem for FontChoice {
 }
 
 type Families = SearchableVec<FontChoice>;
+type ThemeNames = SearchableVec<SharedString>;
 
 struct SettingsView {
+    light: Entity<SelectState<ThemeNames>>,
+    dark: Entity<SelectState<ThemeNames>>,
     family: Entity<SelectState<Families>>,
-    _selection: Subscription,
+    _selections: [Subscription; 3],
+}
+
+/// The select of the light or the dark themes. Picking one shows it: when the
+/// window shows the other mode, the mode changes to this one.
+fn theme_select(
+    mode: ThemeMode,
+    window: &mut Window,
+    cx: &mut Context<SettingsView>,
+) -> (Entity<SelectState<ThemeNames>>, Subscription) {
+    let names = theme::theme_names(mode, cx);
+    let settings = cx.global::<Settings>();
+    let current = if mode.is_dark() {
+        &settings.dark_theme
+    } else {
+        &settings.light_theme
+    };
+    // A saved name that no theme has shows the default, the first one.
+    let selected = names.iter().position(|name| name == current).unwrap_or(0);
+    let state = cx.new(|cx| {
+        let selected = Some(IndexPath::default().row(selected));
+        SelectState::new(ThemeNames::new(names), selected, window, cx)
+    });
+    let subscription = cx.subscribe_in(
+        &state,
+        window,
+        move |_, _, event: &SelectEvent<ThemeNames>, window, cx| {
+            let SelectEvent::Confirm(Some(name)) = event else {
+                return;
+            };
+            let showing_other = cx.theme().mode.is_dark() != mode.is_dark();
+            change(
+                |settings| {
+                    if mode.is_dark() {
+                        settings.dark_theme = name.clone();
+                    } else {
+                        settings.light_theme = name.clone();
+                    }
+                    if showing_other {
+                        settings.theme = if mode.is_dark() {
+                            ThemeChoice::Dark
+                        } else {
+                            ThemeChoice::Light
+                        };
+                    }
+                },
+                window,
+                cx,
+            );
+        },
+    );
+    (state, subscription)
 }
 
 pub fn open(window: &mut Window, cx: &mut App) {
     let view = cx.new(|cx| {
+        let (light, light_selection) = theme_select(ThemeMode::Light, window, cx);
+        let (dark, dark_selection) = theme_select(ThemeMode::Dark, window, cx);
         let mut fonts = FontChoice::NAMED.to_vec();
         fonts.extend(
             theme::installed_fonts(cx)
@@ -57,8 +114,10 @@ pub fn open(window: &mut Window, cx: &mut App) {
             },
         );
         SettingsView {
+            light,
+            dark,
             family,
-            _selection: selection,
+            _selections: [light_selection, dark_selection, selection],
         }
     });
     window.open_dialog(cx, move |dialog, _, cx| {
@@ -190,6 +249,20 @@ impl Render for SettingsView {
             .text_sm()
             .gap_3()
             .child(choices("Theme", themes, current.theme, |s, v| s.theme = v))
+            .child(row(
+                "Light",
+                Select::new(&self.light)
+                    .small()
+                    .w_full()
+                    .accessibility_label("Light theme"),
+            ))
+            .child(row(
+                "Dark",
+                Select::new(&self.dark)
+                    .small()
+                    .w_full()
+                    .accessibility_label("Dark theme"),
+            ))
             .child(
                 section("Font")
                     .child(row(

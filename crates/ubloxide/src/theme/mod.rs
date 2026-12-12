@@ -1,18 +1,19 @@
-//! The look of the app: Zed's One Dark and One Light colors, the bundled
-//! JetBrains Mono font, and the colors that only this app needs, such as one
-//! color for each GNSS constellation.
+//! The look of the app: the color themes, the bundled JetBrains Mono font,
+//! and the colors that only this app needs, such as one color for each GNSS
+//! constellation.
 //!
-//! The colors of gpui-component's theme are in `themes.json`, so buttons,
-//! tabs, menus, lists, and tables follow the theme by themselves. Read them
-//! with `cx.theme()`. Read the app colors with [`palette`]. `docs/THEME.md`
-//! says which color to use for what.
+//! Each theme in `themes.json` has the colors of gpui-component's theme, so
+//! buttons, tabs, menus, lists, and tables follow it by themselves, and the
+//! app colors under `ubloxide`. Read the first with `cx.theme()` and the app
+//! colors with [`palette`]. `docs/THEME.md` says which color to use for what.
 
 use std::borrow::Cow;
 use std::rc::Rc;
 
 use gnss_core::msg::Gnss;
-use gpui_kit::component::{ActiveTheme as _, Icon, Theme, ThemeConfig, ThemeMode, ThemeSet};
+use gpui_kit::component::{ActiveTheme as _, Icon, Theme, ThemeConfig, ThemeMode};
 use gpui_kit::*;
+use serde_json::Value;
 
 use crate::settings::{FontChoice, Settings, ThemeChoice};
 
@@ -90,36 +91,29 @@ impl Palette {
         }
     }
 
-    /// The syntax colors of One Dark, so that the data looks like Zed.
-    fn dark() -> Self {
-        Self {
-            gps: rgb(0x74ade8).into(),
-            galileo: rgb(0xb477cf).into(),
-            glonass: rgb(0xbf956a).into(),
-            beidou: rgb(0x6eb4bf).into(),
-            qzss: rgb(0xa1c181).into(),
-            sbas: rgb(0xa9afbc).into(),
-            navic: rgb(0xdfc184).into(),
-            other_gnss: rgb(0x788ca6).into(),
-            series: [0x74ade8, 0xdfc184, 0xb477cf, 0x6eb4bf, 0xd07277].map(|c| rgb(c).into()),
-            brand: rgb(0xf26a21).into(),
-        }
-    }
-
-    /// The syntax colors of One Light.
-    fn light() -> Self {
-        Self {
-            gps: rgb(0x5c78e2).into(),
-            galileo: rgb(0xa449ab).into(),
-            glonass: rgb(0xad6e25).into(),
-            beidou: rgb(0x3882b7).into(),
-            qzss: rgb(0x669f59).into(),
-            sbas: rgb(0x58585a).into(),
-            navic: rgb(0xc18401).into(),
-            other_gnss: rgb(0x7274a7).into(),
-            series: [0x5c78e2, 0xc18401, 0xa449ab, 0x3882b7, 0xd36151].map(|c| rgb(c).into()),
-            brand: rgb(0xe2561b).into(),
-        }
+    /// Reads the `ubloxide` colors of a theme in `themes.json`.
+    fn from_json(colors: &Value) -> Result<Self, String> {
+        let color = |value: &Value| -> Result<Hsla, String> {
+            let text = value.as_str().ok_or("a color is not text")?;
+            Rgba::try_from(text)
+                .map(Hsla::from)
+                .map_err(|_| format!("{text} is not a color"))
+        };
+        let named = |key: &str| color(&colors[key]).map_err(|error| format!("{key}: {error}"));
+        let series = colors["series"].as_array().ok_or("series is not a list")?;
+        let series: Vec<Hsla> = series.iter().map(color).collect::<Result<_, _>>()?;
+        Ok(Self {
+            gps: named("gps")?,
+            galileo: named("galileo")?,
+            glonass: named("glonass")?,
+            beidou: named("beidou")?,
+            qzss: named("qzss")?,
+            sbas: named("sbas")?,
+            navic: named("navic")?,
+            other_gnss: named("other_gnss")?,
+            series: series.try_into().map_err(|_| "series needs 5 colors")?,
+            brand: named("brand")?,
+        })
     }
 }
 
@@ -128,28 +122,63 @@ pub fn palette(cx: &App) -> &Palette {
     cx.global::<Palette>()
 }
 
-/// Loads the fonts and the two themes, and shows the theme of the settings.
+/// One theme of `themes.json`.
+struct ThemeEntry {
+    config: Rc<ThemeConfig>,
+    palette: Palette,
+}
+
+/// All themes, in the order of `themes.json`. The first light and the first
+/// dark theme are the defaults.
+struct Themes(Vec<ThemeEntry>);
+
+impl Global for Themes {}
+
+impl Themes {
+    fn load() -> Result<Self, String> {
+        let file: Value =
+            serde_json::from_str(include_str!("themes.json")).map_err(|error| error.to_string())?;
+        let themes = file["themes"].as_array().ok_or("no themes")?;
+        let entries = themes.iter().map(|theme| {
+            let name = theme["name"].as_str().unwrap_or_default();
+            let error = |error: String| format!("{name}: {error}");
+            Ok(ThemeEntry {
+                config: Rc::new(
+                    serde_json::from_value(theme.clone()).map_err(|e| error(e.to_string()))?,
+                ),
+                palette: Palette::from_json(&theme["ubloxide"]).map_err(error)?,
+            })
+        });
+        Ok(Self(entries.collect::<Result<_, String>>()?))
+    }
+
+    /// The theme with this name and mode. A name that no theme has, such as
+    /// one from a hand-edited file, gives the default of the mode.
+    fn find(&self, name: &str, mode: ThemeMode) -> &ThemeEntry {
+        let of_mode = || self.0.iter().filter(|entry| entry.config.mode == mode);
+        of_mode()
+            .find(|entry| entry.config.name == name)
+            .or_else(|| of_mode().next())
+            .expect("themes.json has a light and a dark theme")
+    }
+}
+
+/// The names of the themes of this mode, in the order of `themes.json`.
+pub fn theme_names(mode: ThemeMode, cx: &App) -> Vec<SharedString> {
+    let themes = &cx.global::<Themes>().0;
+    let of_mode = themes.iter().filter(|entry| entry.config.mode == mode);
+    of_mode.map(|entry| entry.config.name.clone()).collect()
+}
+
+/// Loads the fonts and the themes, and shows the theme of the settings.
 /// Call it once, after `gpui_kit::init`.
 pub fn init(settings: Settings, cx: &mut App) {
     let fonts = FONTS.iter().map(|bytes| Cow::Borrowed(*bytes)).collect();
     if let Err(error) = cx.text_system().add_fonts(fonts) {
         eprintln!("Cannot load the JetBrains Mono font: {error}");
     }
-    let set: ThemeSet = serde_json::from_str(include_str!("themes.json"))
-        .expect("themes.json is a valid gpui-component theme set");
-    let config = |mode: ThemeMode| -> Rc<ThemeConfig> {
-        let found = set.themes.iter().find(|theme| theme.mode == mode);
-        Rc::new(
-            found
-                .expect("themes.json has a light and a dark theme")
-                .clone(),
-        )
-    };
-    let (light, dark) = (config(ThemeMode::Light), config(ThemeMode::Dark));
-    Theme::update(cx, |theme| {
-        theme.light_theme = light;
-        theme.dark_theme = dark;
-    });
+    let themes = Themes::load().expect("themes.json is valid");
+    cx.set_global(themes);
     cx.set_global(settings);
     apply(None, cx);
 }
@@ -166,6 +195,17 @@ pub fn apply(window: Option<&mut Window>, cx: &mut App) {
             None => cx.window_appearance().into(),
         },
     };
+    let themes = cx.global::<Themes>();
+    let light = themes.find(&settings.light_theme, ThemeMode::Light);
+    let dark = themes.find(&settings.dark_theme, ThemeMode::Dark);
+    let (light_config, dark_config) = (light.config.clone(), dark.config.clone());
+    let palette = if mode.is_dark() { dark } else { light }.palette.clone();
+    // `Theme::change` loads the colors of the mode's config again, also when
+    // the mode stays the same.
+    Theme::update(cx, |theme| {
+        theme.light_theme = light_config;
+        theme.dark_theme = dark_config;
+    });
     Theme::change(mode, window, cx);
     let (text, data): (SharedString, SharedString) = match settings.font {
         FontChoice::System => (".SystemUIFont".into(), system_mono_font().into()),
@@ -184,11 +224,7 @@ pub fn apply(window: Option<&mut Window>, cx: &mut App) {
         theme.font_family = text;
         theme.mono_font_family = data;
     });
-    cx.set_global(if mode.is_dark() {
-        Palette::dark()
-    } else {
-        Palette::light()
-    });
+    cx.set_global(palette);
 }
 
 /// The installed font families that Settings offers after JetBrains
@@ -248,9 +284,108 @@ fn system_mono_font() -> &'static str {
 
 #[cfg(test)]
 mod tests {
-    use gpui_kit::FontWeight;
+    use gpui_kit::component::ThemeMode;
+    use gpui_kit::{FontWeight, Rgba};
+    use serde_json::Value;
 
-    use super::{JETBRAINS_MONO, body_weight};
+    use super::{JETBRAINS_MONO, Themes, body_weight};
+    use crate::settings::{DEFAULT_DARK_THEME, DEFAULT_LIGHT_THEME};
+
+    /// The WCAG contrast ratio of two opaque colors, from 1 to 21.
+    fn contrast(a: &str, b: &str) -> f32 {
+        let luminance = |hex: &str| {
+            let c = Rgba::try_from(&hex[..7]).unwrap();
+            let linear = |v: f32| {
+                if v <= 0.04045 {
+                    v / 12.92
+                } else {
+                    ((v + 0.055) / 1.055).powf(2.4)
+                }
+            };
+            0.2126 * linear(c.r) + 0.7152 * linear(c.g) + 0.0722 * linear(c.b)
+        };
+        let (a, b) = (luminance(a), luminance(b));
+        (a.max(b) + 0.05) / (a.min(b) + 0.05)
+    }
+
+    #[test]
+    fn every_theme_loads_and_an_unknown_name_gives_the_default() {
+        let themes = Themes::load().unwrap();
+        let mut names: Vec<_> = themes.0.iter().map(|e| e.config.name.clone()).collect();
+        names.sort();
+        names.dedup();
+        assert_eq!(names.len(), themes.0.len(), "two themes have one name");
+        for (mode, default) in [
+            (ThemeMode::Light, DEFAULT_LIGHT_THEME),
+            (ThemeMode::Dark, DEFAULT_DARK_THEME),
+        ] {
+            assert_eq!(themes.find(default, mode).config.name, default);
+            assert_eq!(themes.find("Sepia", mode).config.name, default);
+            // A dark theme's name does not show it in light mode.
+            let other = themes.0.iter().find(|e| e.config.mode != mode).unwrap();
+            assert_eq!(themes.find(&other.config.name, mode).config.mode, mode);
+        }
+        assert!(themes.0.len() > 2);
+    }
+
+    /// Text needs 4.5:1 on the panel background and 4:1 on the other
+    /// surfaces. A state, a constellation, a chart line, and a receiver orb
+    /// need 3:1 on each surface, as a mark does in WCAG.
+    #[test]
+    fn every_theme_keeps_text_states_and_plot_colors_readable() {
+        let file: Value = serde_json::from_str(include_str!("themes.json")).unwrap();
+        for theme in file["themes"].as_array().unwrap() {
+            let name = theme["name"].as_str().unwrap();
+            let color = |key: &str| theme["colors"][key].as_str().unwrap().to_owned();
+            let surfaces = [
+                "background",
+                "muted.background",
+                "sidebar.background",
+                "title_bar.background",
+            ]
+            .map(color);
+            let check = |what: &str, value: &str, on: &[String], minimum: f32| {
+                for surface in on {
+                    let ratio = contrast(value, surface);
+                    // The colors are rounded to bytes.
+                    assert!(
+                        ratio >= minimum - 0.01,
+                        "{name}: {what} {value} on {surface} is {ratio:.2}:1, needs {minimum}:1"
+                    );
+                }
+            };
+            for text in ["foreground", "muted.foreground"] {
+                check(text, &color(text), &surfaces[..1], 4.5);
+                check(text, &color(text), &surfaces, 4.0);
+            }
+            let on_primary = color("primary.foreground");
+            check("primary", &color("primary.background"), &[on_primary], 4.0);
+            for state in ["success", "warning", "danger"] {
+                check(
+                    state,
+                    &color(&format!("{state}.background")),
+                    &surfaces,
+                    3.0,
+                );
+            }
+            assert_ne!(color("warning.background"), color("danger.background"));
+            let app = &theme["ubloxide"];
+            let marks = app
+                .as_object()
+                .unwrap()
+                .iter()
+                .filter(|(key, _)| *key != "brand");
+            for (key, value) in marks {
+                let values = value
+                    .as_array()
+                    .cloned()
+                    .unwrap_or_else(|| vec![value.clone()]);
+                for value in values {
+                    check(key, value.as_str().unwrap(), &surfaces, 3.0);
+                }
+            }
+        }
+    }
 
     #[test]
     fn only_the_bundled_font_defaults_to_medium_on_windows() {
