@@ -2,6 +2,7 @@
 //! just returns focus to the workspace.
 
 use gpui_kit::component::button::{Button, ButtonGroup, ButtonVariants as _};
+use gpui_kit::component::dialog::DialogEntrance;
 use gpui_kit::component::select::{SearchableVec, Select, SelectEvent, SelectItem, SelectState};
 use gpui_kit::component::{
     ActiveTheme as _, IndexPath, Selectable as _, Sizable as _, ThemeMode, WindowExt as _, h_flex,
@@ -125,6 +126,7 @@ pub fn open(window: &mut Window, cx: &mut App) {
             .title(div().font_family(theme::JETBRAINS_MONO).child("Settings"))
             .centered()
             .w(px(500.))
+            .entrance(DialogEntrance::None)
             .on_ok(|_, _, _| false)
             .child(view.clone())
             .footer(

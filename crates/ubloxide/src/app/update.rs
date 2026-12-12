@@ -11,6 +11,7 @@ mod install;
 use std::time::Duration;
 
 use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::dialog::DialogEntrance;
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenu, PopupMenuItem};
 use gpui_kit::component::progress::ProgressCircle;
 use gpui_kit::component::switch::Switch;
@@ -538,6 +539,7 @@ pub fn open(updater: Entity<Updater>, window: &mut Window, cx: &mut App) {
             )
             .centered()
             .w(px(460.))
+            .entrance(DialogEntrance::None)
             .child(view.clone())
             .footer(
                 h_flex().justify_end().child(

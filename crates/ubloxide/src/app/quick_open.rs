@@ -9,6 +9,7 @@
 use std::rc::Rc;
 
 use gpui_kit::component::command::{Command, CommandGroup, CommandItem, CommandState};
+use gpui_kit::component::dialog::DialogEntrance;
 use gpui_kit::component::{ActiveTheme as _, IndexPath, WindowExt as _, h_flex};
 use gpui_kit::*;
 
@@ -88,6 +89,7 @@ pub fn open(
     window.open_dialog(cx, move |dialog, _, _| {
         dialog
             .w(WIDTH)
+            .entrance(DialogEntrance::None)
             .p_0()
             .close_button(false)
             .child(view.clone())
