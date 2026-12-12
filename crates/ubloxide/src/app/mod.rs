@@ -1,6 +1,7 @@
 //! The window: the title bar, the sidebar, the panes and their tabs, and
 //! the status bar.
 
+pub mod app_icon;
 mod connect;
 mod empty_state;
 mod layout;

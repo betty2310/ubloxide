@@ -7155,6 +7155,11 @@ dependencies = [
  "gnss-core",
  "gnss-link",
  "gpui-kit",
+ "image",
+ "objc2 0.6.5",
+ "objc2-app-kit 0.3.2",
+ "objc2-foundation 0.3.2",
+ "raw-window-handle",
  "self-replace",
  "semver",
  "serde_json",
@@ -7163,6 +7168,8 @@ dependencies = [
  "tar",
  "tempfile",
  "ureq",
+ "windows 0.62.2",
+ "x11rb",
  "zip",
 ]
 

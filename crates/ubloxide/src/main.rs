@@ -59,6 +59,7 @@ fn main() {
                 },
                 cx,
                 move |window, cx| {
+                    app::app_icon::show(window, cx);
                     cx.new(|cx| app::Workspace::new(options, process_start, window, cx))
                 },
             )

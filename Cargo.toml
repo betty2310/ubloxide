@@ -40,3 +40,12 @@ tempfile = "3"
 zip = { version = "9", default-features = false, features = ["deflate-flate2"] }
 tar = "0.4"
 flate2 = "1"
+# The app icon of Settings (crates/ubloxide/src/app/app_icon.rs). GPUI
+# already uses these, so they add no new crate to the build.
+raw-window-handle = "0.6"
+objc2 = "0.6"
+objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSApplication", "NSImage", "NSResponder"] }
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSData"] }
+windows = { version = "0.62", features = ["Win32_Foundation", "Win32_System_LibraryLoader", "Win32_UI_WindowsAndMessaging"] }
+x11rb = { version = "0.13", features = ["allow-unsafe-code"] }
+image = { version = "0.25", default-features = false, features = ["png"] }
