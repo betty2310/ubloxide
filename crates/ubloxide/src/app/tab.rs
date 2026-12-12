@@ -515,6 +515,7 @@ fn render_pane(
             }));
         let suffix = h_flex()
             .gap_1()
+            .not_italic()
             .child(
                 div()
                     .text_xs()
@@ -534,6 +535,17 @@ fn render_pane(
             )
             .label(tab.panel.title())
             .suffix(suffix)
+            .when(matches!(tab.panel, PanelId::Message(_)), |item| {
+                item.font(mono.clone())
+            })
+            .when(pane.preview == Some(ix), |item| {
+                item.italic().tooltip(|window, cx| {
+                    Tooltip::new("Double-click to keep this tab").build(window, cx)
+                })
+            })
+            .on_click(cx.listener(move |this, event: &ClickEvent, _, cx| {
+                this.click_tab(id, ix, event.click_count() == 2, cx)
+            }))
             .on_drag(tab.clone(), move |tab, _, _, cx| {
                 TabPreview::build(tab, color, cx)
             })
@@ -553,11 +565,7 @@ fn render_pane(
                     inset: true,
                 }])
             });
-        tab_items.push(if matches!(tab.panel, PanelId::Message(_)) {
-            item.font(mono.clone())
-        } else {
-            item
-        });
+        tab_items.push(item);
     }
 
     let selected = pane.active_tab().map(|tab| tab.panel.title());
@@ -579,8 +587,7 @@ fn render_pane(
                     this.drop_tab(dragged.clone(), id, Place::End, cx)
                 })),
         )
-        .suffix(pane_buttons(id, selected, frame, cx))
-        .on_click(cx.listener(move |this, ix: &usize, _, cx| this.click_tab(id, *ix, cx)));
+        .suffix(pane_buttons(id, selected, frame, cx));
     let tab_bar = match frame.tab_scroll.get(&id) {
         Some(scroll) => tab_bar.track_scroll(scroll),
         None => tab_bar,

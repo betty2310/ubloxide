@@ -311,6 +311,15 @@ impl Workspace {
         self.after_pane_change(cx);
     }
 
+    pub fn click_sidebar(&mut self, tab: OpenTab, keep: bool, cx: &mut Context<Self>) {
+        if keep {
+            self.panes.open(tab);
+        } else if let Some(replaced) = self.panes.preview(tab) {
+            self.forget(&replaced);
+        }
+        self.after_pane_change(cx);
+    }
+
     pub fn select_tab(&mut self, pane: PaneId, ix: usize, cx: &mut Context<Self>) {
         self.panes.select(pane, ix);
         self.after_pane_change(cx);
@@ -318,8 +327,11 @@ impl Workspace {
 
     /// A click on a tab. The tab bar scrolls a clicked tab into view by
     /// itself.
-    pub fn click_tab(&mut self, pane: PaneId, ix: usize, cx: &mut Context<Self>) {
+    pub fn click_tab(&mut self, pane: PaneId, ix: usize, keep: bool, cx: &mut Context<Self>) {
         self.panes.select(pane, ix);
+        if keep {
+            self.panes.keep_active();
+        }
         self.after_focus_change(cx);
     }
 
@@ -386,6 +398,7 @@ impl Workspace {
             .find(|next| self.panes.find(next).is_none());
         match next {
             Some(next) => {
+                self.panes.keep_active();
                 self.panes.split(focus, side, next);
             }
             None => {
