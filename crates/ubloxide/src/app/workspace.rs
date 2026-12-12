@@ -986,24 +986,13 @@ impl Render for Workspace {
             (theme.background, theme.foreground, theme.muted_foreground);
         let font = theme::body_font(theme.font_family.clone(), cx);
         let icon = self.icon.clone();
-        let title_bar = TitleBar::new().child(
+        // gpui-component paints its title bar with a gradient. Zed paints
+        // one flat `title_bar.background`, and so does this app.
+        let title_bar = TitleBar::new().bg(theme.title_bar).child(
             h_flex()
                 .w_full()
                 .pr_2()
                 .gap_2()
-                .child(
-                    h_flex()
-                        .gap_1p5()
-                        .pr_2()
-                        .child(img(icon).h(px(20.)).w(px(26.)))
-                        .child(
-                            h_flex()
-                                .font_weight(FontWeight::BOLD)
-                                .text_sm()
-                                .child(div().text_color(foreground).child("ubl"))
-                                .child(div().text_color(brand).child("oxide")),
-                        ),
-                )
                 .children(self.menu_bar.clone().map(|menu_bar| {
                     // The occluding group hides the drag area of the title
                     // bar, as below.
@@ -1024,6 +1013,20 @@ impl Render for Workspace {
                 .children(
                     update::title_bar_item(&self.updater, recording, cx)
                         .map(|item| h_flex().occlude().child(item)),
+                )
+                .child(
+                    h_flex()
+                        .flex_shrink_0()
+                        .gap_1p5()
+                        .pl_2()
+                        .child(img(icon).h(px(20.)).w(px(26.)))
+                        .child(
+                            h_flex()
+                                .font_weight(FontWeight::BOLD)
+                                .text_sm()
+                                .child(div().text_color(foreground).child("ubl"))
+                                .child(div().text_color(brand).child("oxide")),
+                        ),
                 ),
         );
 
