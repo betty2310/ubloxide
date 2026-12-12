@@ -22,6 +22,7 @@ use semver::Version;
 use serde_json::{Value, json};
 
 use self::install::{Installed, Step};
+use super::toasts;
 use crate::settings;
 use crate::theme;
 
@@ -37,7 +38,7 @@ const LATEST_URL_VAR: &str = "UBLOXIDE_UPDATE_URL";
 const FIRST_CHECK_DELAY: Duration = Duration::from_secs(5);
 const CHECK_INTERVAL: Duration = Duration::from_secs(24 * 60 * 60);
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(20);
-/// How long the title bar shows the result of a check by hand.
+/// How long the dialog shows the result of a check by hand.
 const RESULT_TIME: Duration = Duration::from_secs(5);
 
 /// The name of the package of this system in `latest.json`.
@@ -134,6 +135,29 @@ impl Status {
     }
 }
 
+/// The result of a check by hand. The workspace shows it in a toast.
+pub enum CheckResult {
+    UpToDate,
+    Failed,
+}
+
+impl CheckResult {
+    pub fn toast(&self) -> gpui_kit::component::notification::Notification {
+        match self {
+            Self::UpToDate => toasts::success(
+                "Check for updates",
+                format!("{} is the latest version.", current_version()),
+            ),
+            Self::Failed => toasts::error(
+                "Check for updates",
+                "Could not check for updates. Is the computer online?",
+            ),
+        }
+    }
+}
+
+impl EventEmitter<CheckResult> for Updater {}
+
 pub struct Updater {
     status: Status,
     check_automatically: bool,
@@ -221,6 +245,11 @@ impl Updater {
             None => return,
             Some(_) => Status::Idle,
         };
+        match self.status {
+            Status::UpToDate => cx.emit(CheckResult::UpToDate),
+            Status::Failed => cx.emit(CheckResult::Failed),
+            _ => {}
+        }
         if matches!(self.status, Status::UpToDate | Status::Failed) {
             self.hide_result = Some(cx.spawn(async move |this, cx| {
                 cx.background_executor().timer(RESULT_TIME).await;
@@ -312,8 +341,8 @@ impl Updater {
 }
 
 /// The item of the title bar: the button of a new version, the progress of
-/// an install, the restart, or the result of a check by hand. Nothing when
-/// there is nothing to say. `recording` holds the restart back, because a
+/// an install, or the restart. Nothing when there is nothing to say. The
+/// result of a check by hand is a toast. `recording` holds the restart back, because a
 /// restart stops the recording.
 pub fn title_bar_item(updater: &Entity<Updater>, recording: bool, cx: &App) -> Option<AnyElement> {
     let muted = cx.theme().muted_foreground;
@@ -325,12 +354,8 @@ pub fn title_bar_item(updater: &Entity<Updater>, recording: bool, cx: &App) -> O
             .into_any_element()
     };
     match &updater.read(cx).status {
-        Status::Idle => None,
+        Status::Idle | Status::UpToDate | Status::Failed => None,
         Status::Checking => Some(text("Checking for updates…".into())),
-        Status::UpToDate => Some(text(
-            format!("{} is the latest version", current_version()).into(),
-        )),
-        Status::Failed => Some(text("Could not check for updates".into())),
         Status::Available(release) => {
             Some(available_button(updater.clone(), release.clone()).into_any_element())
         }

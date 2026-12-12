@@ -1,12 +1,11 @@
 //! The bar at the bottom of the window: the state of the receiver on screen
 //! at the left, and the receivers off screen that need attention at the
-//! right.
+//! right. The result of an action shows once in a toast (`toasts.rs`).
 
 use gnss_link::LinkState;
 use gnss_link::task::TaskState;
 use gnss_link::tasks::reset::ResetKind;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{ActiveTheme as _, IconName, Sizable as _, h_flex};
 use gpui_kit::*;
 
@@ -20,6 +19,9 @@ use super::workspace::Workspace;
 fn needs_attention(summary: &Summary) -> bool {
     summary.problem.is_some() || summary.has_security_alert()
 }
+
+/// The height of the bar. The toasts sit above it.
+pub const HEIGHT: Pixels = px(28.);
 
 pub fn render(
     active: Option<&OpenReceiver>,
@@ -70,7 +72,7 @@ pub fn render(
         .collect();
 
     h_flex()
-        .h(px(28.))
+        .h(HEIGHT)
         .flex_shrink_0()
         .px_1()
         .gap_3()
@@ -105,8 +107,8 @@ pub fn render(
         }))
 }
 
-/// The name, the link, the fix, the satellites used, the accuracy, the
-/// tasks, and the message setup of one receiver.
+/// The name, the link, the fix, the satellites used, the accuracy, and the
+/// tasks in work of one receiver.
 fn receiver_state(tab: &OpenReceiver, cx: &App) -> Vec<AnyElement> {
     let theme = cx.theme();
     let receiver = tab.receiver().read(cx);
@@ -185,47 +187,21 @@ fn receiver_state(tab: &OpenReceiver, cx: &App) -> Vec<AnyElement> {
             );
         }
     }
-    // The newest report of each task, so that a done task stays visible
-    // while the next one runs.
-    for (ix, task) in link.tasks.iter().enumerate() {
-        // The reset has its own part below.
-        if ResetKind::of_task(task.name).is_some() {
-            continue;
+    // A task that runs, and a restart until its first fix. The toasts
+    // show how each one ended.
+    for task in &link.tasks {
+        if task.state == TaskState::Running && ResetKind::of_task(task.name).is_none() {
+            parts.push(short_text(format!("{}…", task.name)));
         }
-        // Only the reason of a failure can be long. A short state stays
-        // whole, so the long texts give way first.
-        let part = match &task.state {
-            TaskState::Running => short_text(format!("{}: in work", task.name)),
-            TaskState::Done => short_text(format!("{}: done", task.name)),
-            TaskState::Failed(why) => {
-                long_text(("status-task", ix), format!("{}: {why}", task.name)).into_any_element()
-            }
-        };
-        parts.push(part);
     }
-    if let Some(reset) = &summary.reset {
-        let text = long_text("status-reset", reset.text());
-        // Only the reason of a failure can be long.
-        let part = match reset.phase {
-            Phase::Restarting | Phase::Acquiring(_) => {
-                text.flex_shrink_0().text_color(theme.warning)
-            }
-            Phase::FirstFix(_) => text.flex_shrink_0().text_color(theme.success),
-            Phase::Failed(_) => text.text_color(theme.danger),
-        };
-        parts.push(part.into_any_element());
-    }
-    if let Some(summary) = tab.setup().read(cx).summary() {
-        parts.push(long_text("status-setup", summary).into_any_element());
-    }
-    for (ix, error) in [&link.recording_error, &link.send_error]
-        .into_iter()
-        .flatten()
-        .enumerate()
+    if let Some(reset) = &summary.reset
+        && matches!(reset.phase, Phase::Restarting | Phase::Acquiring(_))
     {
         parts.push(
-            long_text(("status-error", ix), error.clone())
-                .text_color(theme.danger)
+            div()
+                .flex_shrink_0()
+                .text_color(theme.warning)
+                .child(reset.text())
                 .into_any_element(),
         );
     }
@@ -234,16 +210,4 @@ fn receiver_state(tab: &OpenReceiver, cx: &App) -> Vec<AnyElement> {
 
 fn short_text(text: String) -> AnyElement {
     div().flex_shrink_0().child(text).into_any_element()
-}
-
-/// A text that can be long, such as the result of "Turn on all messages".
-/// When the bar is too short it ends in "…", and its tooltip shows all of
-/// it.
-fn long_text(id: impl Into<ElementId>, text: String) -> Stateful<Div> {
-    div()
-        .id(id)
-        .min_w_0()
-        .truncate()
-        .child(text.clone())
-        .tooltip(move |window, cx| Tooltip::new(text.clone()).build(window, cx))
 }
