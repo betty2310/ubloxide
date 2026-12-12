@@ -51,6 +51,10 @@ pub trait LinkTask: Send {
 pub struct TaskReport {
     pub name: &'static str,
     pub state: TaskState,
+    /// Counts the tasks that started on this receiver, from 1. A second run
+    /// of a task can end as the first one did, and the UI tells the two
+    /// results apart by this number.
+    pub run: u64,
 }
 
 /// Calls the code of a task. A panic there fails that task and nothing
@@ -64,7 +68,10 @@ fn guarded(call: impl FnOnce() -> TaskState) -> TaskState {
 #[derive(Default)]
 pub(crate) struct TaskRunner {
     waiting: VecDeque<Box<dyn LinkTask>>,
-    active: Option<(Box<dyn LinkTask>, Instant)>,
+    /// The task that runs, when it started, and its run number.
+    active: Option<(Box<dyn LinkTask>, Instant, u64)>,
+    /// The tasks that started so far.
+    started: u64,
     /// The newest report of each task, oldest first. The next queued task
     /// does not hide how the task before it ended.
     pub reports: Vec<TaskReport>,
@@ -77,7 +84,7 @@ impl TaskRunner {
     }
 
     pub fn on_frame(&mut self, cx: &FrameCx, io: &mut dyn LinkIo) {
-        if let Some((task, _)) = &mut self.active {
+        if let Some((task, _, _)) = &mut self.active {
             let state = guarded(|| task.on_frame(cx, io));
             self.advance(state, io);
         }
@@ -85,7 +92,7 @@ impl TaskRunner {
 
     /// Returns true when the report changed.
     pub fn on_tick(&mut self, io: &mut dyn LinkIo) -> bool {
-        let Some((task, started)) = &mut self.active else {
+        let Some((task, started, _)) = &mut self.active else {
             return false;
         };
         let state = guarded(|| task.on_tick(started.elapsed(), io));
@@ -98,15 +105,15 @@ impl TaskRunner {
         if state == TaskState::Running {
             return;
         }
-        if let Some((task, _)) = self.active.take() {
-            self.set_report(task.name(), state);
+        if let Some((task, _, run)) = self.active.take() {
+            self.set_report(task.name(), state, run);
         }
         self.start_next(io);
     }
 
-    fn set_report(&mut self, name: &'static str, state: TaskState) {
+    fn set_report(&mut self, name: &'static str, state: TaskState, run: u64) {
         self.reports.retain(|report| report.name != name);
-        self.reports.push(TaskReport { name, state });
+        self.reports.push(TaskReport { name, state, run });
     }
 
     fn start_next(&mut self, io: &mut dyn LinkIo) {
@@ -114,10 +121,12 @@ impl TaskRunner {
             let Some(mut task) = self.waiting.pop_front() else {
                 return;
             };
+            self.started += 1;
+            let run = self.started;
             let state = guarded(|| task.start(io));
-            self.set_report(task.name(), state.clone());
+            self.set_report(task.name(), state.clone(), run);
             if state == TaskState::Running {
-                self.active = Some((task, Instant::now()));
+                self.active = Some((task, Instant::now(), run));
             }
         }
     }
@@ -164,20 +173,24 @@ mod tests {
             runner
                 .reports
                 .iter()
-                .map(|report| (report.name, report.state.clone()))
+                .map(|report| (report.name, report.state.clone(), report.run))
                 .collect::<Vec<_>>()
         };
         assert_eq!(
             reports(&runner),
-            [("first", failed), ("second", TaskState::Running)]
+            [("first", failed, 1), ("second", TaskState::Running, 2)]
         );
 
-        // A new run of a task replaces its old report and becomes the newest.
+        // A new run of a task replaces its old report, becomes the newest,
+        // and gets the next run number.
         runner.push(Box::new(EndsAtTick("first", TaskState::Done)), &mut NoIo);
         assert!(runner.on_tick(&mut NoIo));
         assert_eq!(
             reports(&runner),
-            [("second", TaskState::Done), ("first", TaskState::Running)]
+            [
+                ("second", TaskState::Done, 2),
+                ("first", TaskState::Running, 3)
+            ]
         );
     }
 }

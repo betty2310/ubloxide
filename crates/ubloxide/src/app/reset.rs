@@ -148,7 +148,11 @@ mod tests {
     use std::time::Duration;
 
     fn report(name: &'static str, state: TaskState) -> TaskReport {
-        TaskReport { name, state }
+        TaskReport {
+            name,
+            state,
+            run: 0,
+        }
     }
 
     #[test]
