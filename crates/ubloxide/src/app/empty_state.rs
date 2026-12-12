@@ -1,7 +1,8 @@
 //! The view when there is nothing to show. A pixel scene of satellites on
 //! their orbits above a receiver on Earth fills the background, in the
-//! colors of the theme, so it fits light and dark. A short note and its
-//! actions sit on top.
+//! colors of the theme, so it fits light and dark. One satellite is the
+//! mascot, our cat as a small GNSS satellite, in its own colors. A short
+//! note and its actions sit on top.
 
 use gpui_kit::component::{ActiveTheme as _, v_flex};
 use gpui_kit::*;
@@ -25,6 +26,53 @@ const SATELLITE: [&str; 7] = [
     ".........A.........",
 ];
 
+/// The mascot of the app icon, as `docs/design/app-icon-windows-small.png`
+/// draws it. Each letter is a color of `MASCOT_COLORS`.
+const MASCOT: [&str; 20] = [
+    "............YO............",
+    "............Gs............",
+    "...........yOOo...........",
+    "........NCCccccCN.........",
+    "......NCCchhhhhhccN.......",
+    ".....NcCChHHHHHHhhhN......",
+    ".....CcChHHWWHHWWHHhN.....",
+    "....NcChHHWwWWWwWHhhN.....",
+    "....CcChHHWWWWWWWWHHN.....",
+    "...yCChHHWWkWWWWkWHHOy....",
+    "...OOhHHWWWWWWWWWWWHOO....",
+    "...OOhHHWWWkWkkWkWWHOo....",
+    "....oOhHHwWWkWWkWWwHro....",
+    ".....oOhHwwWWWWWWwwro.....",
+    "CccccNogwwwwwwwwwwgoNCcccc",
+    "chnhNyOoOOYYYYYYOOoOychnhN",
+    "cHnHNyOoOOOOOOOOOOoOycHnHN",
+    "chnhN.roOOOOOOOOOOor.chnhN",
+    "chnhN..roooOOOOooor..chnhN",
+    "NNNNN...rrrrrrrrrr...NNNNN",
+];
+
+/// `W` fur, `k` eyes and mouth, `O` collar and body in the brand color, `H`
+/// and `h` helmet, `c` and `C` glass and solar cells, `N` and `n` outline.
+const MASCOT_COLORS: [(char, u32); 17] = [
+    ('W', 0xeef2fa),
+    ('w', 0xc2cce4),
+    ('k', 0x181a30),
+    ('O', 0xf74c00),
+    ('o', 0xa82a10),
+    ('r', 0x581818),
+    ('y', 0xff882a),
+    ('Y', 0xffd266),
+    ('H', 0x215e8a),
+    ('h', 0x3892c2),
+    ('c', 0x7ad6f2),
+    ('C', 0xd8f8ff),
+    ('N', 0x1c284c),
+    ('n', 0x153452),
+    ('g', 0x8692ba),
+    ('G', 0xa6b2cc),
+    ('s', 0x606c88),
+];
+
 /// `W` antenna puck, `w` its edge, `S` stem, `G` board, `g` chip, `L`
 /// status light.
 const RECEIVER: [&str; 8] = [
@@ -43,7 +91,7 @@ const RECEIVER: [&str; 8] = [
 const CLEAR: (f32, f32, f32, f32) = (0.22, 0.30, 0.78, 0.66);
 
 /// Where the satellites are, as fractions of the width and the height,
-/// and which one has the brand color.
+/// and which one is the mascot.
 const SATELLITES: [(f32, f32, bool); 3] =
     [(0.17, 0.36, false), (0.62, 0.13, true), (0.85, 0.40, false)];
 
@@ -183,10 +231,23 @@ impl Scene {
         // The receiver on the top of the Earth, and a signal from each
         // satellite to it.
         let receiver_top = horizon - SPRITE_PIXEL * RECEIVER.len() as f32;
-        for (fx, fy, _) in SATELLITES {
+        // The center of a satellite and its sprite. The mascot stays below
+        // the top edge. In a low view it would cover the note, so a
+        // satellite in the brand color takes its place.
+        let place = |fx: f32, fy: f32, mascot: bool| {
             let (x, y) = at(fx, fy);
+            let half = SPRITE_PIXEL * MASCOT.len() as f32 / 2.;
+            let y_mascot = y.max(top + half + PIXEL);
+            if mascot && y_mascot + half + PIXEL <= top + CLEAR.1 * height {
+                (x, y_mascot, &MASCOT[..], true)
+            } else {
+                (x, y, &SATELLITE[..], false)
+            }
+        };
+        for (fx, fy, mascot) in SATELLITES {
+            let (x, y, rows, _) = place(fx, fy, mascot);
             let (to_x, to_y) = (center_x, receiver_top - PIXEL * 2.);
-            let from_y = y + SPRITE_PIXEL * 5.;
+            let from_y = y + SPRITE_PIXEL * (rows.len() as f32 / 2. + 1.5);
             let steps = ((to_x - x).hypot(to_y - from_y) / 14.) as usize;
             for step in 2..steps.saturating_sub(1) {
                 let t = step as f32 / steps as f32;
@@ -198,14 +259,19 @@ impl Scene {
                 );
             }
         }
-        for (fx, fy, brand) in SATELLITES {
-            let (x, y) = at(fx, fy);
-            let (panel, shade) = if brand {
+        let mascot_colors = MASCOT_COLORS.map(|(cell, color)| (cell, Hsla::from(rgb(color))));
+        for (fx, fy, mascot) in SATELLITES {
+            let (x, y, rows, shown) = place(fx, fy, mascot);
+            let (panel, shade) = if mascot {
                 (self.brand, self.brand.opacity(0.65))
             } else {
                 (self.panel, self.panel_shade)
             };
-            sprite(&SATELLITE, x, y, window, |cell| match cell {
+            sprite(rows, x, y, window, |cell| match cell {
+                _ if shown => mascot_colors
+                    .iter()
+                    .find(|(key, _)| *key == cell)
+                    .map(|(_, color)| *color),
                 'P' => Some(panel),
                 'p' => Some(shade),
                 'B' | 'A' => Some(self.body),
