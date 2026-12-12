@@ -14,7 +14,7 @@ use gpui_kit::component::menu::{DropdownMenu as _, PopupMenu};
 use gpui_kit::component::tab::{Tab, TabBar};
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{
-    ActiveTheme as _, Disableable as _, IconName, Sizable as _, h_flex, v_flex,
+    ActiveTheme as _, Disableable as _, Icon, IconName, Sizable as _, h_flex, v_flex,
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -494,6 +494,7 @@ fn render_pane(
     let theme = cx.theme();
     let (muted, primary, drop_bg) = (theme.muted_foreground, theme.primary, theme.drop_target);
     let mono = crate::theme::data_font(cx);
+    let italic_theme = mono.style == FontStyle::Italic;
     let focused = frame.many && id == frame.focus;
     let find = |receiver: &Entity<Receiver>, open: &[OpenReceiver]| {
         open.iter().position(|o| o.receiver() == receiver)
@@ -513,9 +514,13 @@ fn render_pane(
                 cx.stop_propagation();
                 this.close_tab(id, ix, cx);
             }));
+        let preview = pane.preview == Some(ix);
         let suffix = h_flex()
             .gap_1()
-            .not_italic()
+            .when(!italic_theme, |suffix| suffix.not_italic())
+            .when(preview && italic_theme, |suffix| {
+                suffix.child(Icon::new(IconName::Eye).size_3().text_color(muted))
+            })
             .child(
                 div()
                     .text_xs()
@@ -538,7 +543,7 @@ fn render_pane(
             .when(matches!(tab.panel, PanelId::Message(_)), |item| {
                 item.font(mono.clone())
             })
-            .when(pane.preview == Some(ix), |item| {
+            .when(preview, |item| {
                 item.italic().tooltip(|window, cx| {
                     Tooltip::new("Double-click to keep this tab").build(window, cx)
                 })

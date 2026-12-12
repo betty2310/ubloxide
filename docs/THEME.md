@@ -36,12 +36,12 @@ The window is laid out as in Zed:
   section lists everything the receiver can show, in the groups Views,
   Charts, Messages, and Tools. The messages group has one row for each message
   type that arrived, with its rate. Click an item to reuse the preview tab in
-  the focused pane. Its title appears in italics. If the view is already open
-  for that receiver, the app selects its tab where it is. Double-click the
-  item or the tab to keep it open. Drag a row to put it in any pane.
-  The row of the focused tab is
-  selected; the rows that other panes show have a faint fill. Only the newest
-  receiver starts open.
+  the focused pane. Its title appears in italics. If you use italics for the
+  whole app, an eye icon also marks the preview. Double-click the item or the
+  tab to keep it open. Drag a row to put it in any pane. If the view is already
+  open for that receiver, a click selects the tab where it is. The sidebar
+  highlights the focused tab and lightly shades the rows that other panes
+  show. Only the newest receiver starts open.
 - **Panes and tabs** (`app/tab.rs`, `app/panes.rs`): the main area is a tree
   of panes, as in Zed. Each pane has its own tab bar, and each tab shows the
   receiver's orb, the panel title, and the receiver name. At the right of
