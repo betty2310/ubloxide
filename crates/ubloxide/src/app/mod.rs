@@ -10,6 +10,7 @@ mod panes;
 pub mod receiver;
 pub mod recording;
 mod reset;
+mod settings_dialog;
 mod sidebar;
 mod status_bar;
 pub mod sync;

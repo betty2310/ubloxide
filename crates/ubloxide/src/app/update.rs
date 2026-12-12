@@ -12,7 +12,10 @@ use std::time::Duration;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenu, PopupMenuItem};
 use gpui_kit::component::progress::ProgressCircle;
-use gpui_kit::component::{ActiveTheme as _, Disableable as _, IconName, Sizable as _, h_flex};
+use gpui_kit::component::switch::Switch;
+use gpui_kit::component::{
+    ActiveTheme as _, Disableable as _, IconName, Sizable as _, h_flex, v_flex,
+};
 use gpui_kit::*;
 use semver::Version;
 use serde_json::{Value, json};
@@ -487,24 +490,56 @@ fn failed_button(
         })
 }
 
-/// The items of the gear menu: the version, a check by hand, and the
-/// switch of the daily check.
-pub fn menu_items(menu: PopupMenu, updater: &Entity<Updater>, cx: &App) -> PopupMenu {
-    let automatic = updater.read(cx).check_automatically;
+pub fn settings_controls(updater: &Entity<Updater>, cx: &App) -> Div {
+    let state = updater.read(cx);
     let (check, toggle) = (updater.clone(), updater.clone());
-    menu.separator()
-        .label(format!("ubloxide {}", current_version()))
-        .item(
-            PopupMenuItem::new("Check for updates").on_click(move |_, _, cx| {
-                check.update(cx, |updater, cx| updater.start_check(true, cx));
-            }),
+    let result = match &state.status {
+        Status::Checking => Some("Checking…".to_string()),
+        Status::UpToDate => Some("Up to date".to_string()),
+        Status::Failed => Some("Could not check for updates".to_string()),
+        Status::Available(release) => {
+            Some(format!("{} available in the title bar", release.version))
+        }
+        _ => None,
+    };
+    v_flex()
+        .gap_2()
+        .child(
+            h_flex()
+                .justify_between()
+                .child(format!("ubloxide {}", current_version()))
+                .child(
+                    Button::new("check-updates")
+                        .small()
+                        .outline()
+                        .label("Check for updates")
+                        .disabled(
+                            state.status.installs() || matches!(state.status, Status::Checking),
+                        )
+                        .on_click(move |_, _, cx| {
+                            check.update(cx, |updater, cx| updater.start_check(true, cx));
+                        }),
+                ),
         )
-        .item(
-            PopupMenuItem::new("Check automatically")
-                .checked(automatic)
-                .on_click(move |_, _, cx| {
-                    toggle.update(cx, |updater, cx| updater.toggle_automatic(cx));
-                }),
+        .child(
+            h_flex()
+                .justify_between()
+                .flex_wrap()
+                .child(
+                    Switch::new("automatic-updates")
+                        .small()
+                        .label("Check automatically")
+                        .checked(state.check_automatically)
+                        .on_change(move |_, _, cx| {
+                            toggle.update(cx, |updater, cx| updater.toggle_automatic(cx));
+                        }),
+                )
+                .child(
+                    div()
+                        .text_xs()
+                        .text_color(cx.theme().muted_foreground)
+                        .children(result),
+                ),
         )
 }
 

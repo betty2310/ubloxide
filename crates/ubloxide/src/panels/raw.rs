@@ -253,7 +253,7 @@ impl Render for RawPanel {
         let (warning, muted, font) = (
             theme.warning,
             theme.muted_foreground,
-            theme.mono_font_family.clone(),
+            crate::theme::data_font(cx),
         );
         let top = h_flex()
             .gap_2()
@@ -299,7 +299,7 @@ impl Render for RawPanel {
                                 v_flex()
                                     .w(table_width())
                                     .h_full()
-                                    .font_family(font)
+                                    .font(font)
                                     .text_xs()
                                     .child(self.render_header(cx))
                                     .child(list),

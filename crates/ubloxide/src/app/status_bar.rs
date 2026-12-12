@@ -34,7 +34,7 @@ pub fn render(
         theme.muted_foreground,
         theme.foreground,
     );
-    let mono = theme.mono_font_family.clone();
+    let mono = crate::theme::data_font(cx);
     let toggle = Button::new("toggle-sidebar")
         .ghost()
         .xsmall()
@@ -98,7 +98,7 @@ pub fn render(
                 div()
                     .flex_shrink_0()
                     .pr_2()
-                    .font_family(mono)
+                    .font(mono)
                     .text_color(fg)
                     .child(format!("UTC {hour:02}:{minute:02}:{second:02}")),
             )
@@ -177,7 +177,7 @@ fn receiver_state(tab: &OpenReceiver, cx: &App) -> Vec<AnyElement> {
                     .child("hAcc")
                     .child(
                         div()
-                            .font_family(theme.mono_font_family.clone())
+                            .font(crate::theme::data_font(cx))
                             .text_color(theme.foreground)
                             .child(format!("{:.3} m", pvt.h_acc_m)),
                     )

@@ -5,7 +5,7 @@
 
 use std::path::PathBuf;
 
-use gpui_kit::{Global, SharedString};
+use gpui_kit::{FontStyle, FontWeight, Global, SharedString};
 use serde_json::{Value, json};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -33,6 +33,9 @@ pub enum FontChoice {
 pub struct Settings {
     pub theme: ThemeChoice,
     pub font: FontChoice,
+    /// None keeps the platform default, which can differ for text and data.
+    pub font_weight: Option<FontWeight>,
+    pub font_style: FontStyle,
 }
 
 impl Global for Settings {}
@@ -42,7 +45,7 @@ impl ThemeChoice {
 
     pub fn label(self) -> &'static str {
         match self {
-            Self::System => "Same as the system",
+            Self::System => "System",
             Self::Light => "Light",
             Self::Dark => "Dark",
         }
@@ -58,8 +61,6 @@ impl ThemeChoice {
 }
 
 impl FontChoice {
-    /// The choices that the menu shows by name. The other fonts are in a
-    /// submenu.
     pub const NAMED: [Self; 2] = [Self::JetBrainsMono, Self::System];
 
     pub fn label(&self) -> &str {
@@ -91,6 +92,13 @@ impl FontChoice {
 }
 
 impl Settings {
+    pub const WEIGHTS: [(&str, Option<FontWeight>); 4] = [
+        ("Default", None),
+        ("Light", Some(FontWeight::LIGHT)),
+        ("Regular", Some(FontWeight::NORMAL)),
+        ("Medium", Some(FontWeight::MEDIUM)),
+    ];
+
     /// The saved settings, or the defaults when there is no file or it is
     /// not valid.
     pub fn load() -> Self {
@@ -117,11 +125,23 @@ impl Settings {
                 .find(|choice| choice.key() == text_of("theme"))
                 .unwrap_or_default(),
             font: FontChoice::from_key(text_of("font")),
+            font_weight: Self::WEIGHTS.into_iter().find_map(|(_, weight)| {
+                weight.filter(|w| Some(w.0 as u64) == value["font_weight"].as_u64())
+            }),
+            font_style: match text_of("font_style") {
+                "italic" => FontStyle::Italic,
+                _ => FontStyle::Normal,
+            },
         }
     }
 
     fn to_value(&self) -> Value {
-        json!({ "theme": self.theme.key(), "font": self.font.key() })
+        json!({
+            "theme": self.theme.key(),
+            "font": self.font.key(),
+            "font_weight": self.font_weight.map(|w| w.0 as u64),
+            "font_style": if self.font_style == FontStyle::Italic { "italic" } else { "normal" },
+        })
     }
 }
 
@@ -185,6 +205,8 @@ fn path() -> Option<PathBuf> {
 
 #[cfg(test)]
 mod tests {
+    use gpui_kit::{FontStyle, FontWeight};
+
     use super::{FontChoice, Settings, ThemeChoice};
 
     #[test]
@@ -192,12 +214,15 @@ mod tests {
         let chosen = Settings {
             theme: ThemeChoice::Light,
             font: FontChoice::System,
+            ..Settings::default()
         };
         assert_eq!(Settings::from_json(&chosen.to_value().to_string()), chosen);
 
         let family = Settings {
             theme: ThemeChoice::Dark,
             font: FontChoice::Family("Comic Sans MS".into()),
+            font_weight: Some(FontWeight::LIGHT),
+            font_style: FontStyle::Italic,
         };
         assert_eq!(Settings::from_json(&family.to_value().to_string()), family);
 
@@ -205,5 +230,22 @@ mod tests {
         assert_eq!(partly.theme, ThemeChoice::System);
         assert_eq!(partly.font, FontChoice::JetBrainsMono);
         assert_eq!(Settings::from_json("not json"), Settings::default());
+    }
+
+    #[test]
+    fn old_settings_keep_platform_defaults_and_explicit_regular_is_distinct() {
+        let old = Settings::from_json(r#"{"font":"Menlo","theme":"dark"}"#);
+        assert_eq!(old.font, FontChoice::Family("Menlo".into()));
+        assert_eq!(old.font_weight, None);
+        assert_eq!(old.font_style, FontStyle::Normal);
+        let invalid = Settings::from_json(r#"{"font_weight":900,"font_style":"unknown"}"#);
+        assert_eq!(invalid, Settings::default());
+        for weight in [FontWeight::NORMAL, FontWeight::MEDIUM] {
+            let choice = Settings {
+                font_weight: Some(weight),
+                ..old.clone()
+            };
+            assert_eq!(Settings::from_json(&choice.to_value().to_string()), choice);
+        }
     }
 }

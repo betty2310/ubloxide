@@ -1,13 +1,19 @@
 # How a panel uses the theme
 
-ubloxide uses Zed's One Dark and One Light colors and JetBrains Mono for all
-text. Windows draws text thinner than macOS, so on Windows the text that
-asks for Regular shows in Medium. The user picks light, dark, or "same as
-the system" in the gear menu at the right of the title bar. The same menu
-picks JetBrains Mono, the system font, or any installed font under "Other
-font". An installed font that is not fixed-width shows the text, and data
-stays in JetBrains Mono. The choices are saved in `settings.json` in the
-config folder of the system.
+The gear in the title bar opens Settings. Choose System, Light or Dark for
+the theme. The app uses Zed's One Light and One Dark colors. You can also
+check for updates and turn automatic checks on or off.
+
+Choose JetBrains Mono, the system font or an installed family. The preview
+and the workspace change together. The default weight for JetBrains Mono is
+Medium on Windows and Regular on macOS and Linux. Choose Light, Regular or
+Medium to override the default. You can choose Normal or Italic separately.
+The app saves these choices in `settings.json` in the system config folder.
+
+GPUI uses the closest available weight and style. If the saved family is
+missing, the app uses JetBrains Mono. For data, the app uses the selected
+font only if its characters have the same width. Otherwise it uses JetBrains
+Mono. The system font option pairs system text with a system monospace font.
 
 A panel follows the theme when it takes every color, font, and size from the
 theme. Then it looks right in light and dark mode and with any font, and it
@@ -18,7 +24,7 @@ changes at once when the user changes the theme.
 The window is laid out as in Zed:
 
 - **Title bar** (`app/workspace.rs`): the app icon and name, the receiver
-  picker, Open file, Record, and the gear menu. The receiver on screen is the
+  picker, Open file, Record, and Settings. The receiver on screen is the
   one of the selected tab of the focused pane. The picker names it with its
   orb and `overview::badges`, lists the receivers the same way, and has the
   ways to add one. While a receiver records, a red strip shows its file, the time,
@@ -123,7 +129,7 @@ Rules:
 |---|---|
 | Body text | the default size, or `.text_sm()` |
 | A heading over a group of values | `layout::heading` |
-| Numbers that must line up, hex bytes, message names | `layout::mono`, or `.font_family(theme.mono_font_family.clone())` |
+| Numbers that must line up, hex bytes, message names | `layout::mono`, or `.font(theme::data_font(cx))` |
 | A small mark, such as "3D" | `layout::chip(text, color)` |
 | One big number a panel is about | `layout::stat(name, value, unit)` |
 

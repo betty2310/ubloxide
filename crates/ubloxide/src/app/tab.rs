@@ -299,7 +299,7 @@ impl Render for TabPreview {
             .bg(theme.popover)
             .text_sm()
             .text_color(theme.foreground)
-            .font_family(theme.font_family.clone())
+            .font(crate::theme::body_font(theme.font_family.clone(), cx))
             .child(receiver_orb(self.color, self.mode, cx))
             .child(self.title.clone())
             .child(
@@ -493,7 +493,7 @@ fn render_pane(
     let id = pane.id;
     let theme = cx.theme();
     let (muted, primary, drop_bg) = (theme.muted_foreground, theme.primary, theme.drop_target);
-    let mono = theme.mono_font_family.clone();
+    let mono = crate::theme::data_font(cx);
     let focused = frame.many && id == frame.focus;
     let find = |receiver: &Entity<Receiver>, open: &[OpenReceiver]| {
         open.iter().position(|o| o.receiver() == receiver)
@@ -554,7 +554,7 @@ fn render_pane(
                 }])
             });
         tab_items.push(if matches!(tab.panel, PanelId::Message(_)) {
-            item.font_family(mono.clone())
+            item.font(mono.clone())
         } else {
             item
         });

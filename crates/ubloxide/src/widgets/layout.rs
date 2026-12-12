@@ -25,7 +25,7 @@ pub fn field_table(rows: impl IntoIterator<Item = (SharedString, SharedString)>,
     let (muted, line, mono) = (
         theme.muted_foreground,
         theme.table_row_border,
-        theme.mono_font_family.clone(),
+        crate::theme::data_font(cx),
     );
     v_flex()
         .text_sm()
@@ -42,7 +42,7 @@ pub fn field_table(rows: impl IntoIterator<Item = (SharedString, SharedString)>,
                         .text_color(muted)
                         .child(name),
                 )
-                .child(div().font_family(mono.clone()).child(value))
+                .child(div().font(mono.clone()).child(value))
         }))
 }
 
@@ -57,7 +57,7 @@ pub fn placeholder(text: impl Into<SharedString>, cx: &App) -> Div {
 /// Text in the fixed-width font, for hex bytes and aligned numbers.
 pub fn mono(text: impl Into<SharedString>, cx: &App) -> Div {
     div()
-        .font_family(cx.theme().mono_font_family.clone())
+        .font(crate::theme::data_font(cx))
         .text_sm()
         .child(text.into())
 }
@@ -87,7 +87,7 @@ pub fn stat(
                 .child(
                     div()
                         .text_xl()
-                        .font_family(theme.mono_font_family.clone())
+                        .font(crate::theme::data_font(cx))
                         .child(value.into()),
                 )
                 .child(

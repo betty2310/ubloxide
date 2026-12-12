@@ -11,7 +11,7 @@ use std::borrow::Cow;
 use std::rc::Rc;
 
 use gnss_core::msg::Gnss;
-use gpui_kit::component::{Icon, Theme, ThemeConfig, ThemeMode, ThemeSet};
+use gpui_kit::component::{ActiveTheme as _, Icon, Theme, ThemeConfig, ThemeMode, ThemeSet};
 use gpui_kit::*;
 
 use crate::settings::{FontChoice, Settings, ThemeChoice};
@@ -20,16 +20,18 @@ use crate::settings::{FontChoice, Settings, ThemeChoice};
 /// ligatures, so `->` and `!=` in data stay as typed.
 pub const JETBRAINS_MONO: &str = "JetBrains Mono NL";
 
-/// The weights of the bundled font. Windows draws text thinner than macOS,
-/// so on Windows the app leaves out Regular. DirectWrite then gives text
-/// that asks for Regular the nearest weight that it has, Medium. Medium,
-/// SemiBold, and Bold stay as they are.
+/// JetBrains Mono NL 2.304, including italic faces for the headings.
 const FONTS: &[&[u8]] = &[
-    #[cfg(not(target_os = "windows"))]
+    include_bytes!("../../assets/fonts/JetBrainsMonoNL-Light.ttf"),
+    include_bytes!("../../assets/fonts/JetBrainsMonoNL-LightItalic.ttf"),
     include_bytes!("../../assets/fonts/JetBrainsMonoNL-Regular.ttf"),
+    include_bytes!("../../assets/fonts/JetBrainsMonoNL-Italic.ttf"),
     include_bytes!("../../assets/fonts/JetBrainsMonoNL-Medium.ttf"),
+    include_bytes!("../../assets/fonts/JetBrainsMonoNL-MediumItalic.ttf"),
     include_bytes!("../../assets/fonts/JetBrainsMonoNL-SemiBold.ttf"),
+    include_bytes!("../../assets/fonts/JetBrainsMonoNL-SemiBoldItalic.ttf"),
     include_bytes!("../../assets/fonts/JetBrainsMonoNL-Bold.ttf"),
+    include_bytes!("../../assets/fonts/JetBrainsMonoNL-BoldItalic.ttf"),
 ];
 
 /// Lucide icons that the default icon set of gpui-kit does not have. The
@@ -165,11 +167,17 @@ pub fn apply(window: Option<&mut Window>, cx: &mut App) {
     };
     Theme::change(mode, window, cx);
     let (text, data): (SharedString, SharedString) = match settings.font {
-        FontChoice::JetBrainsMono => (JETBRAINS_MONO.into(), JETBRAINS_MONO.into()),
         FontChoice::System => (".SystemUIFont".into(), system_mono_font().into()),
-        // Tables line up their digits only in a fixed-width font.
-        FontChoice::Family(family) if is_fixed_width(&family, cx) => (family.clone(), family),
-        FontChoice::Family(family) => (family, JETBRAINS_MONO.into()),
+        FontChoice::Family(family) if installed_fonts(cx).contains(&family) => {
+            (family.clone(), family)
+        }
+        // A saved family can disappear between runs. Keep the preference on disk.
+        _ => (JETBRAINS_MONO.into(), JETBRAINS_MONO.into()),
+    };
+    let data = if data == JETBRAINS_MONO || is_fixed_width(&body_font(data.clone(), cx), cx) {
+        data
+    } else {
+        JETBRAINS_MONO.into()
     };
     Theme::update(cx, |theme| {
         theme.font_family = text;
@@ -182,7 +190,7 @@ pub fn apply(window: Option<&mut Window>, cx: &mut App) {
     });
 }
 
-/// The installed font families that the font menu offers after JetBrains
+/// The installed font families that Settings offers after JetBrains
 /// Mono and the system font, by name. It leaves out the bundled font and the
 /// hidden families: macOS names its own UI fonts with a dot, and Windows
 /// names its vertical fonts with an at sign.
@@ -195,11 +203,36 @@ pub fn installed_fonts(cx: &App) -> Vec<SharedString> {
         .collect()
 }
 
-fn is_fixed_width(family: &SharedString, cx: &App) -> bool {
+pub fn body_font(family: SharedString, cx: &App) -> Font {
+    let settings = cx.global::<Settings>();
+    Font {
+        weight: body_weight(settings.font_weight, &family, cfg!(windows)),
+        style: settings.font_style,
+        ..font(family)
+    }
+}
+
+// DirectWrite used to get Medium by omitting Regular from the bundle.
+// Keep that default for JetBrains Mono only, including its use for data.
+fn body_weight(choice: Option<FontWeight>, family: &str, windows: bool) -> FontWeight {
+    choice.unwrap_or(if windows && family == JETBRAINS_MONO {
+        FontWeight::MEDIUM
+    } else {
+        FontWeight::NORMAL
+    })
+}
+
+pub fn data_font(cx: &App) -> Font {
+    body_font(cx.theme().mono_font_family.clone(), cx)
+}
+
+fn is_fixed_width(face: &Font, cx: &App) -> bool {
     let text = cx.text_system();
-    let id = text.resolve_font(&font(family.clone()));
+    // GPUI selects the closest available face. Measure that face, not Regular.
+    let id = text.resolve_font(face);
     let width = |ch| text.advance(id, px(16.), ch).ok().map(|size| size.width);
-    width('i').is_some() && width('i') == width('W')
+    let Some(cell) = width('0') else { return false };
+    cell > px(0.) && "iW123456789".chars().all(|ch| width(ch) == Some(cell))
 }
 
 fn system_mono_font() -> &'static str {
@@ -209,5 +242,22 @@ fn system_mono_font() -> &'static str {
         "Consolas"
     } else {
         "DejaVu Sans Mono"
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use gpui_kit::FontWeight;
+
+    use super::{JETBRAINS_MONO, body_weight};
+
+    #[test]
+    fn only_the_bundled_font_defaults_to_medium_on_windows() {
+        assert_eq!(body_weight(None, JETBRAINS_MONO, true), FontWeight::MEDIUM);
+        assert_eq!(body_weight(None, JETBRAINS_MONO, false), FontWeight::NORMAL);
+        assert_eq!(body_weight(None, "Consolas", true), FontWeight::NORMAL);
+        for weight in [FontWeight::LIGHT, FontWeight::NORMAL, FontWeight::MEDIUM] {
+            assert_eq!(body_weight(Some(weight), JETBRAINS_MONO, true), weight);
+        }
     }
 }
