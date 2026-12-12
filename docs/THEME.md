@@ -26,14 +26,15 @@ The window is laid out as in Zed:
 
 - **Menus** (`main.rs`): File (Open recording…, Cmd-O), Settings, and
   Version. macOS shows them in its menu bar. On Windows and Linux the title
-  bar draws them after the app name (gpui-component's `AppMenuBar`).
-- **Title bar** (`app/workspace.rs`): the app icon and name, the menus on
-  Windows and Linux, and the receiver picker. The receiver on screen is the
-  one of the selected tab of the focused pane. The picker names it with its
-  orb and `overview::badges`, lists the receivers the same way, and has the
-  ways to add one. While a receiver records, a red strip shows its file, the
-  time, and the size. At the right, the title bar shows an update only when
-  there is one.
+  bar draws them at its left (gpui-component's `AppMenuBar`).
+- **Title bar** (`app/workspace.rs`): one flat `theme.title_bar` color, as
+  in Zed. At the left are the menus on Windows and Linux and the receiver
+  picker. At the right are the app icon and name. The receiver on screen
+  is the one of the selected tab of the focused pane. The picker names it
+  with its orb and `overview::badges`, lists the receivers the same way, and
+  has the ways to add one. While a receiver records, a red strip shows its
+  file, the time, and the size. Before the app name, the title bar shows an
+  update only when there is one.
 - **Live toolbar** (`app/workspace.rs`): while a live receiver is open, a
   toolbar floats over the panes, as the debug bar of VS Code or Zed does. It
   has Cold start, Warm start, Hot start, and Record or Stop recording, and
